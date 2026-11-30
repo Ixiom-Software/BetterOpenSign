@@ -1,0 +1,11 @@
+# The images the self-hosted release images are built on (build-images.sh).
+# Each by tag and digest; a digest is the multi-platform index (amd64 + arm64).
+#
+# WEB_BASE     the web image's base. To move it:
+#                crane digest node:<tag>
+# SERVER_BASE  node + LibreOffice, the "base" stage of
+#              apps/OpenSignServer/Dockerhubfile. build-base.sh builds and
+#              pushes it, and prints the line to put here.
+
+WEB_BASE=docker.io/library/node:22.14.0-bookworm-slim@sha256:1c18d9ab3af4585870b92e4dbc5cac5a0dc77dd13df1a5905cea89fc720eb05b
+SERVER_BASE=

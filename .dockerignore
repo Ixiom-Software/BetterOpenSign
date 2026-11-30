@@ -1,0 +1,10 @@
+# The build context is the repo root (apps/*/Dockerhubfile).
+.git
+**/node_modules
+**/npm-debug.log
+**/.env
+**/.env.*
+apps/OpenSign/build
+apps/OpenSignServer/files/files
+deploy/selfhost/out
+DEPLOYMENT-SECRETS.local.txt

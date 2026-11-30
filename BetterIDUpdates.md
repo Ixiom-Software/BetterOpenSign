@@ -26,6 +26,56 @@ Entries before 2026-11-23 were written when the product was BetterSign; their
 product names now read BetterID. Old addresses and stored values in them are kept
 as they were.
 
+### 2026-11-30: self-hosted Better DocSign
+
+Companies can run Better DocSign on their own server (issue #37): images we
+build and publish, a bundle they download, and an install guide,
+[docs/SelfHosting.md](docs/SelfHosting.md). How we build and release it:
+[deploy/selfhost/README.md](deploy/selfhost/README.md).
+
+- **Images:** `ghcr.io/ixiom-software/better-docsign-web` and
+  `better-docsign-server`, linux/amd64 and linux/arm64, public. The runners
+  have no Docker, so `deploy/selfhost/build-images.sh` builds with npm and
+  vite and assembles the images with crane; the server's base (node +
+  LibreOffice) is built by hand with `build-base.sh` and pinned in
+  `images.lock`. `apps/*/Dockerhubfile` build the same images with Docker.
+- **Releases:** a `v<semver>` tag runs `selfhost-release.yml`: images tagged
+  `<version>` (never moved), signed with cosign keyless, SPDX SBOMs from syft
+  attested per platform, and a draft GitHub release with
+  `better-docsign-selfhost-<version>.tar.gz`. Publishing it runs
+  `selfhost-promote.yml`, which checks the images are public and moves
+  `<major>.<minor>` and `latest`.
+- **The bundle:** `compose.yml` (images by tag and digest; Caddy, web, server,
+  `mongo:7`, and bs-service-identity under the `seal` profile; nothing but
+  Caddy published), `Caddyfile`, `.env.example`, `install.sh`, `upgrade.sh`,
+  `backup.sh` (gpg-encrypted: database, files, service identity, `.env`,
+  `compose.yml`), `restore.sh` (also the rollback) and the guide.
+- **The web image is set up at runtime:** `entrypoint.sh` writes `env.js` with
+  `REACT_APP_SERVERURL`, `REACT_APP_APPID`, `REACT_APP_BS_ID_URL` and
+  `REACT_APP_BS_ID_CLIENT_ID` (it wrote only the server URL, and `echo`
+  dropped backslashes). The app id is read from it too: `appId_fn()` in
+  `src/constant/appinfo.js`, used by `index.jsx`, `App.jsx` and
+  `saveFileSize.js` (it was baked in at build time). `appinfo.js` reads
+  `window.RUNTIME_ENV` itself instead of importing `getEnv` from `Utils.js`,
+  which closed an import cycle.
+- **Behind Caddy:** `/api/v1/*` goes to the server as is, the rest of `/api/*`
+  with the prefix removed, everything else to the web app. Caddy sets
+  `Fly-Client-IP` to the client's address (replacing any the client sent), so
+  the sign-in rate limits (`rateLimit.js`, `bsextlogin.js`) are per client
+  with no server change.
+- **`addadmin` refuses once there's an admin.** Only the `/addadmin` page
+  checked; the cloud function made a new tenant admin, and returned its
+  session, for anyone with the app id, here and on any self-hosted site. It
+  now answers `119` ("An admin already exists.") if any `contracts_Admin`
+  exists. Test: `spec/bsapi-integration/addadmin.spec.js`.
+- **Decisions** (deploy/selfhost/README.md): public images; our relay; bs-id
+  clients registered by support; the deployment fee on the honour system;
+  fixes for the latest release and the latest of the previous minor.
+- **Not done yet:** the first base image and making the packages public;
+  bs-service-identity's image for customers (BetterSignApps: public,
+  multi-arch, version tags); `LICENSE_ISSUER_*` aren't read by DocSign yet;
+  the guide on docs.betterid.net. See Follow-ups.
+
 ### 2026-11-27: team seat licenses
 
 Teams buy seats of Better DocSign at the store; members join in the BetterID
@@ -1076,6 +1126,8 @@ Server (`apps/OpenSignServer/`):
 | `cloud/parsefunction/pdf/Placeholder.js` | Signature placeholder keeps indirect AcroForm `/Fields` and `/SigFlags` (needed for incremental updates) | 2026-11-14 |
 | `cloud/parsefunction/DocumentBeforesave.js` | `VladSignatures`, `SignRevision`, `Seal`, `CertificateSeal`, `PhoneSignLock*`, `InPerson` writable only with the master key (creates checked with `has()`) | 2026-11-14 → 11-25 |
 | `cloud/parsefunction/generateCertificatebydocId.js` | Certificate sealed through `utils/seal.js` | 2026-11-15 |
+| `cloud/parsefunction/AddAdmin.js` | Refuses (119) once any `contracts_Admin` exists, before creating anything | 2026-11-30 |
+| `Dockerhubfile` | Rewritten for self-hosting: a `base` stage (node slim, LibreOffice, fonts, procps) and the app as `node` with `entrypoint.sh`, which seeds the email templates onto the files volume | 2026-11-30 |
 | `cloud/parsefunction/SendMailOTPv1.js`, `AuthLoginAsMail.js`, `VerifyEmail.js` | Rewritten on `emailOtp.js` (recipient-only, hashed 6-digit codes) | 2026-11-13 |
 | `cloud/customRoute/deleteAccount/deleteUtils.js`, `deleteUser.js` | Share `emailOtp.js` constants; constant-time code comparison; `deleteUser` also deletes the user's emailed-PDF addresses (`deleteMailInboxes`, step 4b) | 2026-11-13 → 11-25 |
 | `cloud/parsefunction/sendDeleteUserMail.js`, `cloud/customRoute/deleteAccount/deleteUtils.js` | Copyright line names `companyName` (BetterID), not the app | 2026-11-23 |
@@ -1106,8 +1158,10 @@ changes:
 | `src/pages/AddAdmin.jsx` | Terms link is `TERMS_URL` (betterid.net/sign/terms); OpenSign newsletter opt-in removed |  2026-11-16 → 11-22 |
 | `src/components/pdf/AgreementContent.jsx` | Site link is www.betterid.net; support address is `SUPPORT_EMAIL` (contact@betterid.net) | 2026-11-16 → 11-22 |
 | `src/components/SocialMedia.jsx` | Only a GitHub link, to this repository | 2026-11-16 |
-| `src/constant/appinfo.js`, `src/assets/images/logo.png` | App-icon favicon; Better DocSign wordmark | 2026-11-16 → 11-23 |
-| `src/App.jsx` | `/auth/bettersign/callback` route; `/forgetpassword`, `/changepassword` removed; `/in-person` route; `/no-account` route | 2026-11-06 → 11-26 |
+| `src/constant/appinfo.js`, `src/assets/images/logo.png` | App-icon favicon; Better DocSign wordmark; `appId_fn()` (the app id from `env.js` first); `serverUrl_fn` reads `window.RUNTIME_ENV` itself (no `Utils.js` import) | 2026-11-16 → 11-30 |
+| `src/index.jsx`, `src/constant/saveFileSize.js` | The app id from `appId_fn()` | 2026-11-30 |
+| `Dockerhubfile`, `entrypoint.sh` | Self-hosted web image: two stages, `patch-package` by hand, nothing site-specific baked in, runs as `node`; `entrypoint.sh` writes the four runtime settings into `env.js` with `printf` | 2026-11-30 |
+| `src/App.jsx` | `/auth/bettersign/callback` route; `/forgetpassword`, `/changepassword` removed; `/in-person` route; `/no-account` route; the app id from `appId_fn()` | 2026-11-06 → 11-30 |
 | `src/json/menuJson.js` | "Sign in person" sidebar item (`/in-person`) | 2026-11-24 |
 | `src/reports/template/TemplatesReport.jsx` | `inperson` action opens `/in-person?templateId=` (also in the `APP_NAME` row below) | 2026-11-25 |
 | `src/components/Header.jsx`, `Footer.jsx`, `FullScreenButton.jsx`, `ThemeToggle.jsx`, `sidebar/Menu.jsx`, `Sidebar.jsx`, `SubMenu.jsx`, `src/layout/HomeLayout.jsx` | BetterID brand (ink top bar, wordmark, green pills, brand footer); Change Password menu item removed; footer links our source and AGPL-3.0 license, "Built on OpenSign", copyright `© 2026 BetterID` | 2026-11-06 → 11-23 |
@@ -1117,7 +1171,9 @@ changes:
 | `public/locales/*/translation.json` (all seven) | Values name the site Better DocSign and the identity BetterID (BetterSign until 2026-11-22) instead of OpenSign / OpenSign™, and `contact@betterid.net` (`contact@bettersign.ing` until 2026-11-22) instead of `*@opensignlabs.com`; keys unchanged | 2026-11-16 → 11-22 |
 | `package.json`, `package-lock.json` | MUI v7, `@cantoo/pdf-lib`, `patch-package` postinstall | 2026-10-07 → 11-14 |
 
-Repo root: `README.md` (link to this file), `.gitignore`.
+Repo root: `README.md` (link to this file), `.gitignore`. Upstream's
+`docker-compose.yml` and `Caddyfile` there are unchanged: they run upstream's
+images; the self-hosted bundle has its own in `deploy/selfhost/bundle/`.
 
 Not changed but turned off: `.github/workflows/Docker.yml` is disabled in GitHub
 (2026-11-17). Upstream changes to it merge cleanly and it stays off; see
@@ -1159,13 +1215,18 @@ changes them, drop the change; if upstream adds new imports of them, remove thos
   `spec/support/bsapi*.json`, `.github/workflows/betterid-tests.yml`.
 - **Deployment:** `deploy/*`, `apps/OpenSignServer/Dockerfile`,
   `apps/OpenSignServer/fly.toml`, `DEPLOYMENT.md`.
+- **Self-hosting:** `deploy/selfhost/*`, `docs/SelfHosting.md`,
+  `apps/OpenSignServer/entrypoint.sh`, `.dockerignore`,
+  `.github/workflows/selfhost-release.yml`, `selfhost-promote.yml`,
+  `.github/actions/selfhost-tools/`, `src/constant/appinfo.test.js`,
+  `spec/bsapi-integration/addadmin.spec.js`.
 - **Database migrations** (`apps/OpenSignServer/databases/migrations/`, run in
   this order on startup; keep their timestamps after upstream's):
   `20261113000000-lock_defaultdata_otp`, `20261114120000-create_bettersign_api_classes`,
   `20261115120000-create_bs_apiconfig`, `20261115140000-move_bs_id_users_to_bs_identity`,
   `20261115150000-bs_identity_active_flag`, `20261115180000-create_bs_phonesign_classes`,
   `20261116120000-create_bs_phonesignpdf_classes`, `20261117120000-create_bs_publishedcert`,
-  `20261125120000-create_bs_mail_inbox`.
+  `20261125120000-create_bs_mail_inbox`, `20261126120000-create_bs_licenseteam`.
   Shared helpers live next to them in `databases/migrationUtils.cjs` (not in
   `migrations/`, where `parse-dbtool` would run them).
 
@@ -1188,6 +1249,24 @@ changes them, drop the change; if upstream adds new imports of them, remove thos
 ---
 
 ## Follow-ups
+
+- **`usersignup` hands out sessions for existing accounts (security).** It's
+  registered (`cloud/main.js`) and callable with just the app id, though the
+  frontend no longer uses it. For an email whose `_User` exists but has no
+  `contracts_Users` row (for example a signer or contact upstream made an
+  account for), `saveUser` signs in as that user through `/loginAs`, then the
+  function makes them a tenant and returns that session. So anyone who knows
+  such a person's email gets a session as them. Unregister it, or make it
+  refuse existing users. `addadmin` had the same path; it's closed since
+  2026-11-30 because it refuses once an admin exists.
+- **Self-hosting, still to do** (deploy/selfhost/README.md, "One-time setup"):
+  build and pin the first server base image; make the three packages public;
+  publish bs-service-identity for customers (BetterSignApps: public,
+  linux/arm64 too, version tags, signed) and set `BS_SERVICE_IDENTITY_IMAGE`;
+  set `LICENSE_ISSUER_*` and have DocSign read them; a test bs-id client for
+  the smoke-test VMs; publish the guide on docs.betterid.net. The release
+  smoke test (`smoke-test.sh` plus the steps by hand) hasn't been run on
+  amd64 and arm64 VMs yet.
 
 Known issues, found in review on 2026-11-15:
 

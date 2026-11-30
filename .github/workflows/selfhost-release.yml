@@ -1,0 +1,171 @@
+name: selfhost-release
+
+# The self-hosted Better DocSign release (docs/SelfHosting.md,
+# deploy/selfhost/README.md). On a version tag v<semver>:
+#   1. builds better-docsign-web and better-docsign-server for linux/amd64 and
+#      linux/arm64 and pushes them to ghcr.io/ixiom-software tagged <version>
+#      (deploy/selfhost/build-images.sh: npm, vite and crane, no Docker)
+#   2. signs them with cosign (keyless, this workflow's GitHub OIDC identity)
+#      and attests an SPDX SBOM (syft) to each platform's image
+#   3. packs the bundle (deploy/selfhost/make-bundle.sh), images pinned by
+#      tag and digest
+#   4. makes a DRAFT GitHub release with the bundle, its checksum and the SBOMs
+# Publishing the draft, after the smoke test (deploy/selfhost/smoke-test.sh)
+# on amd64 and arm64, moves <major>.<minor> and latest (selfhost-promote.yml).
+#
+# On the org's own runners only (no GitHub-hosted runners, no Actions
+# artifacts or caches: BetterSignApps agents.md). They have no Docker, hence
+# crane; and no arm64, which crane doesn't need.
+#
+# Repository variables (Settings → Secrets and variables → Actions → Variables):
+#   BS_SERVICE_IDENTITY_IMAGE  bs-service-identity by tag, e.g.
+#                              ghcr.io/ixiom-software/bs-service-identity:v1.0.0;
+#                              must be public. Unset: no service identity in the bundle
+#   LICENSE_ISSUER_VLAD, LICENSE_ISSUER_KEY  BetterID's license issuer, shipped
+#                              in the bundle (license-issuer.env). Optional
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-*']
+
+permissions: {}
+
+concurrency:
+  group: selfhost-release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    name: Images, bundle, draft release
+    runs-on: [self-hosted, X64, Linux]   # org runners linux-1 / linux-2
+    timeout-minutes: 120
+    permissions:
+      contents: write   # the draft release
+      packages: write   # push to ghcr.io
+      id-token: write   # cosign keyless signing
+    env:
+      REGISTRY: ghcr.io/ixiom-software
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Version
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "not a version tag: $GITHUB_REF_NAME"; exit 1; }
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.14.0
+
+      - uses: ./.github/actions/selfhost-tools
+        with:
+          syft: 'true'
+
+      - name: Log in to ghcr.io
+        env:
+          TOKEN: ${{ github.token }}
+        run: printf '%s' "$TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and push the images
+        run: deploy/selfhost/build-images.sh "$VERSION"
+
+      - name: Pin the other images
+        env:
+          SI: ${{ vars.BS_SERVICE_IDENTITY_IMAGE }}
+        run: |
+          pin() { printf '%s@%s\n' "$1" "$(crane digest "$1")"; }
+          {
+            echo "MONGO_IMAGE=$(pin mongo:7)"
+            echo "CADDY_IMAGE=$(pin caddy:2)"
+          } >> "$GITHUB_ENV"
+          if [ -n "$SI" ]; then
+            # Customers pull it without a login: check that works.
+            anon=$(mktemp -d)
+            DOCKER_CONFIG=$anon crane digest "$SI" >/dev/null \
+              || { echo "::error::$SI can't be pulled without a login; make its package public"; exit 1; }
+            echo "SERVICE_IDENTITY_IMAGE=$(pin "$SI")" >> "$GITHUB_ENV"
+          else
+            echo "::warning::BS_SERVICE_IDENTITY_IMAGE isn't set: the bundle has no service identity (PKCS#12 sealing only)"
+          fi
+
+      - name: Sign
+        run: |
+          source deploy/selfhost/out/images.env
+          for img in "$WEB_IMAGE" "$SERVER_IMAGE"; do
+            # By digest, and every platform's image with the index
+            cosign sign --yes --recursive "${img%%:*}@${img##*@}"
+          done
+
+      - name: SBOMs
+        run: |
+          mkdir -p deploy/selfhost/out/sbom
+          while read -r name platform ref; do
+            file="deploy/selfhost/out/sbom/$name-$VERSION-${platform//\//-}.spdx.json"
+            syft scan "registry:$ref" -q -o "spdx-json=$file"
+            cosign attest --yes --type spdxjson --predicate "$file" "$ref"
+          done < deploy/selfhost/out/platforms.txt
+
+      - name: Bundle
+        env:
+          LICENSE_ISSUER_VLAD: ${{ vars.LICENSE_ISSUER_VLAD }}
+          LICENSE_ISSUER_KEY: ${{ vars.LICENSE_ISSUER_KEY }}
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          deploy/selfhost/make-bundle.sh "$VERSION"
+
+      - name: Draft release
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out=deploy/selfhost/out
+          source "$out/images.env"
+          prerelease=false; [[ $VERSION == *-* ]] && prerelease=true
+          notes=$(cat <<EOF
+          Self-hosted Better DocSign $VERSION: install and upgrade with docs/SelfHosting.md.
+
+          | Image | |
+          | --- | --- |
+          | \`$WEB_IMAGE\` | web |
+          | \`$SERVER_IMAGE\` | server |
+          | \`$MONGO_IMAGE\` | |
+          | \`$CADDY_IMAGE\` | |
+          ${SERVICE_IDENTITY_IMAGE:+| \`$SERVICE_IDENTITY_IMAGE\` | sealing |}
+
+          Check a signature:
+
+              cosign verify ${SERVER_IMAGE} \\
+                --certificate-identity https://github.com/${GITHUB_REPOSITORY}/.github/workflows/selfhost-release.yml@${GITHUB_REF} \\
+                --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+          **Draft:** publish after the smoke test (deploy/selfhost/README.md, "Releasing").
+          EOF
+          )
+          api=https://api.github.com/repos/$GITHUB_REPOSITORY
+          auth=(-H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json")
+          json() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+          body=$(NOTES=$notes PRE=$prerelease python3 -c 'import json,os; print(json.dumps({
+            "tag_name": os.environ["GITHUB_REF_NAME"], "name": "Better DocSign " + os.environ["VERSION"],
+            "body": os.environ["NOTES"], "draft": True, "prerelease": os.environ["PRE"] == "true"}))')
+          release=$(curl -fsS "${auth[@]}" -X POST "$api/releases" -d "$body")
+          id=$(json id <<<"$release")
+          upload() {
+            curl -fsS "${auth[@]}" -H "Content-Type: application/octet-stream" --data-binary "@$1" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=$(basename "$1")" >/dev/null
+          }
+          for f in "$out"/better-docsign-selfhost-"$VERSION".tar.gz* "$out"/sbom/*.json; do
+            upload "$f"
+          done
+          echo "Draft release: $(json html_url <<<"$release")" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/docker-config" "$RUNNER_TEMP/selfhost-bin" deploy/selfhost/out

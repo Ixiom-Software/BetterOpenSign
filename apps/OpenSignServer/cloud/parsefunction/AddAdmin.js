@@ -97,6 +97,14 @@ async function saveUser(userDetails) {
   }
 }
 export default async function AddAdmin(request) {
+  // Only the first admin. The /addadmin page hides its form once there is
+  // one; without this, anyone with the app id could still make a tenant admin
+  // (and get its session) on any site, a self-hosted one included.
+  const adminQuery = new Parse.Query('contracts_Users');
+  adminQuery.equalTo('UserRole', 'contracts_Admin');
+  if (await adminQuery.first({ useMasterKey: true })) {
+    throw new Parse.Error(Parse.Error.OPERATION_FORBIDDEN, 'An admin already exists.');
+  }
   const userDetails = request.params.userDetails;
   const user = await saveUser(userDetails);
 
