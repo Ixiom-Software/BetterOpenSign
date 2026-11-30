@@ -28,4 +28,6 @@ apps/OpenSignServer/files/files/*
 
 # Deployment secrets (do not commit)
 DEPLOYMENT-SECRETS.local.txt
+# Self-hosted release builds (deploy/selfhost/build-images.sh, make-bundle.sh)
+deploy/selfhost/out/
 .gstack/

@@ -5,6 +5,10 @@
 A self-hosted [OpenSign](https://github.com/OpenSignLabs/OpenSign) (open-source DocuSign
 alternative) running as a split frontend/backend across **Cloudflare** and **Fly.io**.
 
+Customers running Better DocSign on their own servers use something else: the
+images and bundle in [deploy/selfhost](deploy/selfhost/README.md) and the guide
+[docs/SelfHosting.md](docs/SelfHosting.md).
+
 ---
 
 ## 1. Live endpoints

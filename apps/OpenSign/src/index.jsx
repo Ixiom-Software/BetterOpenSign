@@ -7,13 +7,12 @@ import { Provider } from "react-redux";
 import { store } from "./redux/store";
 import Parse from "parse";
 import "./polyfills";
-import { serverUrl_fn } from "./constant/appinfo";
+import { appId_fn, serverUrl_fn } from "./constant/appinfo";
 import "./i18n";
 import { ScrollProvider } from "./context/ScrollPdfContext";
 import { ThemeModeProvider } from "./theme/ThemeModeProvider";
 
-const appId =
-  import.meta.env.VITE_APPID || process.env.REACT_APP_APPID || "opensign";
+const appId = import.meta.env.VITE_APPID || appId_fn();
 const serverUrl = serverUrl_fn();
 Parse.initialize(appId);
 Parse.serverURL = serverUrl;

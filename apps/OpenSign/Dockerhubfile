@@ -1,36 +1,37 @@
-# Use an official Node runtime as the base image
-FROM node:22.14.0
+# better-docsign-web: the React app and server.cjs, configured at runtime.
+# Build from the repo root:
+#
+#   docker build -f apps/OpenSign/Dockerhubfile --build-arg VERSION=1.2.3 -t better-docsign-web .
+#
+# Nothing site-specific is baked in: entrypoint.sh writes build/env.js from
+# REACT_APP_SERVERURL, REACT_APP_APPID, REACT_APP_BS_ID_URL and
+# REACT_APP_BS_ID_CLIENT_ID when the container starts.
+#
+# The release images are assembled without Docker (deploy/selfhost/build-images.sh,
+# on runners that have none); keep the two in step: base image, user, workdir,
+# env, entrypoint, cmd, port.
 
-# Set the working directory inside the container
+FROM node:22.14.0-bookworm AS build
 WORKDIR /usr/src/app
-
-# Copy package.json and package-lock.json first to leverage Docker cache
 COPY apps/OpenSign/package*.json ./
-
-# Install application dependencies
-RUN npm install
-
-# Copy the current directory contents into the container
+COPY apps/OpenSign/patches ./patches
+# patch-package by hand: npm 11 skips the postinstall
+RUN npm ci --ignore-scripts && npx patch-package
 COPY apps/OpenSign/ .
-COPY apps/OpenSign/.husky .
-COPY apps/OpenSign/entrypoint.sh .
+# The root .dockerignore keeps local .env files out; this makes sure.
+RUN rm -f .env .env.*
+ARG VERSION=dev
+ENV NODE_ENV=production GENERATE_SOURCEMAP=false
+RUN echo "$VERSION" > public/version.txt \
+  && NODE_OPTIONS="--max-old-space-size=8192" npx vite build \
+  && sed -i '/<head>/a\<script src="/env.js"></script>' build/index.html
 
-# make the entrypoint.sh file executable
-RUN chmod +x entrypoint.sh
-
-# Define environment variables if needed
-ENV NODE_ENV=production
-ENV GENERATE_SOURCEMAP=false
-# build
-RUN npm run build
-
-# Inject env.js loader into index.html
-RUN sed -i '/<head>/a\<script src="/env.js"></script>' build/index.html
-
-# Make port 3000 available to the world outside this container
+FROM node:22.14.0-bookworm-slim
+WORKDIR /usr/src/app
+COPY --from=build --chown=node:node /usr/src/app/build ./build
+COPY --chown=node:node apps/OpenSign/server.cjs apps/OpenSign/entrypoint.sh ./
+USER node
+ENV NODE_ENV=production PORT=3000
 EXPOSE 3000
-
 ENTRYPOINT ["./entrypoint.sh"]
-
-# Run the application
-CMD ["npm", "start"]
+CMD ["node", "server.cjs"]

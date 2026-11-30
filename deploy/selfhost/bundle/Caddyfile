@@ -1,0 +1,34 @@
+# Better DocSign behind Caddy: TLS (Let's Encrypt, renewed automatically) and
+# routing for one hostname, DOCSIGN_HOST in .env.
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOCSIGN_HOST} {
+	encode zstd gzip
+
+	# The server's sign-in rate limits are per client and read the client's
+	# address from Fly-Client-IP (cloud/customRoute/bsapi/rateLimit.js). Set
+	# it here to the address that connected, replacing anything the client
+	# sent, so clients can't fake it and don't all share one limit.
+
+	# The BetterID desktop API, as on docsign.betterid.net: /api/v1/...
+	handle /api/v1/* {
+		reverse_proxy server:8080 {
+			header_up Fly-Client-IP {client_ip}
+		}
+	}
+
+	# Parse (/api/app/...), files, emailed PDFs (/api/inbound/mail) and the rest
+	# of the server, under /api with the prefix removed.
+	handle_path /api/* {
+		reverse_proxy server:8080 {
+			header_up Fly-Client-IP {client_ip}
+		}
+	}
+
+	# The web app
+	handle {
+		reverse_proxy web:3000
+	}
+}

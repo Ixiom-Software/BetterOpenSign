@@ -1,17 +1,28 @@
 import logo from "../assets/images/logo.png";
-import { getEnv } from "./Utils";
+
+// Settings the self-hosted web image sets when it starts (env.js, written by
+// entrypoint.sh as window.RUNTIME_ENV); other builds bake them in. Read here
+// directly rather than through Utils.js getEnv(): saveFileSize.js calls these
+// while loading, and Utils.js imports it, so Utils.js may not have loaded yet.
+const runtimeEnv = () => window?.RUNTIME_ENV || {};
 
 export function serverUrl_fn() {
-  const env = getEnv();
+  const env = runtimeEnv();
   const serverurl = env?.REACT_APP_SERVERURL
     ? env.REACT_APP_SERVERURL // env.REACT_APP_SERVERURL is used for prod
     : process.env.REACT_APP_SERVERURL; //  process.env.REACT_APP_SERVERURL is used for dev (locally)
   let baseUrl = serverurl ? serverurl : window.location.origin + "/api/app";
   return baseUrl;
 }
+// The Parse app id
+export function appId_fn() {
+  return (
+    runtimeEnv().REACT_APP_APPID || process.env.REACT_APP_APPID || "opensign"
+  );
+}
 export const appInfo = {
   applogo: logo,
-  appId: process.env.REACT_APP_APPID ? process.env.REACT_APP_APPID : "opensign",
+  appId: appId_fn(),
   baseUrl: serverUrl_fn(),
   defaultRole: "contracts_User",
   fev_Icon:

@@ -1,0 +1,47 @@
+name: Self-hosted release tools
+description: >
+  crane, cosign and syft for the self-hosted release workflows, pinned by
+  version and checksum, into the job's temp dir (the org's runners are shared
+  and keep their home dirs between jobs). Registry logins go to a per-job
+  DOCKER_CONFIG for the same reason.
+inputs:
+  syft:
+    description: Install syft too
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CRANE_VERSION: v0.22.1
+        CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+        COSIGN_VERSION: v3.1.6
+        COSIGN_SHA256: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+        SYFT_VERSION: 1.57.2
+        SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+        WANT_SYFT: ${{ inputs.syft }}
+      run: |
+        set -euo pipefail
+        bin="$RUNNER_TEMP/selfhost-bin"
+        mkdir -p "$bin" "$RUNNER_TEMP/docker-config"
+        cd "$RUNNER_TEMP"
+
+        curl -fsSL -o crane.tgz \
+          "https://github.com/google/go-containerregistry/releases/download/$CRANE_VERSION/go-containerregistry_Linux_x86_64.tar.gz"
+        echo "$CRANE_SHA256  crane.tgz" | sha256sum -c -
+        tar -xzf crane.tgz -C "$bin" crane
+
+        curl -fsSL -o "$bin/cosign" \
+          "https://github.com/sigstore/cosign/releases/download/$COSIGN_VERSION/cosign-linux-amd64"
+        echo "$COSIGN_SHA256  $bin/cosign" | sha256sum -c -
+        chmod 755 "$bin/cosign"
+
+        if [ "$WANT_SYFT" = true ]; then
+          curl -fsSL -o syft.tgz \
+            "https://github.com/anchore/syft/releases/download/v$SYFT_VERSION/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          echo "$SYFT_SHA256  syft.tgz" | sha256sum -c -
+          tar -xzf syft.tgz -C "$bin" syft
+        fi
+
+        echo "$bin" >> "$GITHUB_PATH"
+        echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >> "$GITHUB_ENV"

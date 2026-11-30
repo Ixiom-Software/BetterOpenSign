@@ -1,8 +1,6 @@
 import axios from "axios";
-import { serverUrl_fn } from "./appinfo";
-const parseAppId = process.env.REACT_APP_APPID
-  ? process.env.REACT_APP_APPID
-  : "opensign";
+import { appId_fn, serverUrl_fn } from "./appinfo";
+const parseAppId = appId_fn();
 const serverUrl = serverUrl_fn();
 const commonheader = {
   "Content-Type": "application/json",

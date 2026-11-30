@@ -1,0 +1,120 @@
+# Better DocSign, self-hosted (README.md). Settings are in .env (install.sh
+# writes it; .env.example lists them all). Images are pinned by tag and
+# digest: upgrade.sh moves them to a new release's.
+#
+#   docker compose up -d       start (or apply a change to .env)
+#   docker compose ps          health
+#   docker compose logs -f server
+
+name: better-docsign
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  mongo:
+    image: __MONGO_IMAGE__
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: docsign
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?run install.sh first}
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    logging: *logging
+    # No ports: only the server reaches it.
+
+  server:
+    image: __SERVER_IMAGE__
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Derived from DOCSIGN_HOST, so they can't disagree. These win over .env.
+      SERVER_URL: https://${DOCSIGN_HOST:?run install.sh first}/api/app
+      PUBLIC_URL: https://${DOCSIGN_HOST}
+      BS_API_ORIGIN: https://${DOCSIGN_HOST}
+      EMAIL_LOGO_URL: https://${DOCSIGN_HOST}/betterid-logo.png
+      MONGODB_URI: mongodb://docsign:${MONGO_PASSWORD}@mongo:27017/docsign?authSource=admin
+      PARSE_MOUNT: /app
+      USE_LOCAL: "TRUE"
+      BS_SERVICE_IDENTITY_URL: http://service-identity:8789
+    volumes:
+      - docsign-files:/usr/src/app/files
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/app/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      # The first start runs the database migrations.
+      start_period: 180s
+    logging: *logging
+
+  web:
+    image: __WEB_IMAGE__
+    restart: unless-stopped
+    environment:
+      # Written into env.js for the browser: nothing secret here.
+      REACT_APP_SERVERURL: https://${DOCSIGN_HOST}/api/app
+      REACT_APP_APPID: ${APP_ID:?run install.sh first}
+      REACT_APP_BS_ID_URL: ${BS_ID_URL:-https://id.betterid.net}
+      REACT_APP_BS_ID_CLIENT_ID: ${BS_ID_CLIENT_ID:-}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/env.js').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging: *logging
+
+  caddy:
+    image: __CADDY_IMAGE__
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOCSIGN_HOST: ${DOCSIGN_HOST}
+      ACME_EMAIL: ${ACME_EMAIL:?run install.sh first}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - server
+      - web
+    logging: *logging
+
+# BEGIN service-identity
+  # Seals completed PDFs as your own BetterID service identity (README.md,
+  # "Sealing"). Runs only with COMPOSE_PROFILES=seal in .env.
+  service-identity:
+    image: __SERVICE_IDENTITY_IMAGE__
+    restart: unless-stopped
+    profiles: ["seal"]
+    environment:
+      BS_SERVICE_TOKEN: ${BS_SERVICE_IDENTITY_TOKEN:-}
+      BS_SERVICE_LISTEN: 0.0.0.0:8789
+      BS_SERVICE_SIGNER_NAME: ${BS_SERVICE_SIGNER_NAME:-Better DocSign}
+    volumes:
+      - service-identity-data:/data
+    logging: *logging
+# END service-identity
+
+volumes:
+  mongo-data:
+  docsign-files:
+  caddy-data:
+  caddy-config:
+  service-identity-data:
