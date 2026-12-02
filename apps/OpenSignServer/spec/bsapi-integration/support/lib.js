@@ -51,6 +51,7 @@ function head(major, n) {
   return b;
 }
 export function cbor(v) {
+  if (typeof v === 'boolean') return Buffer.from([v ? 0xf5 : 0xf4]);
   if (typeof v === 'number') return head(0, v);
   if (typeof v === 'string') {
     const s = Buffer.from(v);

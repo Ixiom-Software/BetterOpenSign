@@ -160,14 +160,15 @@ describe("Sign in with BetterID button", () => {
     expect(window.location.pathname).toBe("/");
   });
 
-  it("not linked: off to bs-id for the passkey, busy until the page leaves", async () => {
+  it("extension unavailable: off to bs-id's passkey page, busy until the page leaves", async () => {
     kit.extensionSignIn.mockResolvedValue({ result: "unavailable" });
     render(<Login />);
     fireEvent.click(await button());
     await waitFor(() => expect(kit.startPasskeySignIn).toHaveBeenCalledWith({
       bsIdUrl: "https://id.betterid.net",
       clientId: "bs-opensign",
-      redirectUri: window.location.origin + "/auth/bettersign/callback"
+      redirectUri: window.location.origin + "/auth/bettersign/callback",
+      passkeyOnly: true
     }));
     expect(await button()).toBeDisabled();
   });

@@ -2,10 +2,11 @@
 // BetterID browser extension: a tap on the phone, no QR (BetterSignApps
 // docs/Technical/extension-login-design.md §4.3).
 //
-// The first sign-in in a browser goes through bs-id's passkey page (bsidlogin),
-// where "Remember this browser" links the extension to this site. After that,
-// Login.jsx (through vendor/signInWithBetterIDButton/browser.js):
-//   1. asks the extension whether this browser is linked; if so
+// No earlier link is needed: the phone approves a first sign-in to this site
+// itself (BetterSignApps docs/Technical/passkey-free-web-signin.md §3.1). An
+// older app answers no-link and the button falls back to bs-id's passkey page
+// (bsidlogin). Login.jsx (through vendor/signInWithBetterIDButton/browser.js):
+//   1. asks the extension whether it's there (and not unpaired); if so
 //   2. bsextchallenge {} -> { challengeId, challenge }
 //   3. asks the extension to sign in; the phone approves and signs a bs-login
 //      statement naming our origin, our bs-id client and the challenge
@@ -15,12 +16,14 @@
 // The statement check is the shared one (vendor/signInWithBetterIDButton/server.js, from
 // BetterSignApps server/signInWithBetterIDButton), as oauthService and apiDelegateService use.
 // A challenge is single-use (one attempt) and lives CHALLENGE_TTL_MS.
+// Statements may carry `nearby: true` (protocol v1.11: the request reached the
+// phone over Bluetooth). It's accepted either way; requireNearby isn't set.
 //
 // Env:
 //   BS_API_ORIGIN    the origin statements must name (this site, as the browser
 //                    sees it). Default https://docsign.betterid.net
-//   BS_ID_CLIENT_ID  the rp statements must name: this app's bs-id client,
-//                    which the link was made for. Default bs-opensign
+//   BS_ID_CLIENT_ID  the rp statements must name: this app's bs-id client.
+//                    Default bs-opensign
 //   BS_API_AUTH_RATE_PER_MIN  per-IP limit on both functions. Default 30
 //   plus BS_VERIFIER_URL / BS_VERIFIER_SECRET (customRoute/bsapi/verifier.js)
 
