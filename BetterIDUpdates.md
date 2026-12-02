@@ -26,6 +26,26 @@ Entries before 2026-11-23 were written when the product was BetterSign; their
 product names now read BetterID. Old addresses and stored values in them are kept
 as they were.
 
+### 2026-12-02: sign-in statements may say `nearby` (protocol v1.11)
+
+- **Button re-vendored** from BetterSignApps `server/signInWithBetterIDButton`
+  (branch `immediacy/direct-messaging-replaces-web-passkeys-9ea0e9db`, not yet
+  merged there, so the stamps read commit `45efc195`, the branch's base) into
+  both `vendor/signInWithBetterIDButton/` copies.
+- **Server:** the BetterID app adds `nearby: true` to the bs-login statement
+  when the request reached the phone over Bluetooth. The old decoder took
+  exactly nine keys and no CBOR booleans, so `bsextlogin` refused those
+  statements. The new one accepts `nearby: true` (and nothing else for that
+  key). `bsextlogin` doesn't set `requireNearby`: statements with or without
+  `nearby` sign in as before.
+- **Browser:** the button asks the extension whenever it answers, without an
+  earlier "Remember this browser" link (the phone approves a first sign-in to
+  the site itself); an older app's `no-link` still falls back to the passkey.
+  The fallback goes to bs-id's passkey page directly (`bs_passkey=1`), since
+  the button already tried the extension. A `nearby-required` refusal also
+  falls back to the passkey (unused here).
+- Tests: `src/pages/Login.test.jsx` expects `passkeyOnly: true` on the fallback.
+
 ### 2026-11-27: team seat licenses
 
 Teams buy seats of Better DocSign at the store; members join in the BetterID
@@ -756,8 +776,10 @@ asks the extension first, and the user approves on their phone with one tap
 - The browser half is the shared button vendored from BetterSignApps `server/signInWithBetterIDButton`
   (`apps/OpenSign/src/vendor/signInWithBetterIDButton/button.js` and `browser.js`); `constant/bsid.js`
   gives it this site's settings and points its hooks at the cloud functions below. If
-  the extension isn't there, this browser isn't linked, or the phone doesn't answer,
-  it goes to bs-id's passkey page as before ("Use passkey instead" skips the wait).
+  the extension isn't there, the phone can't help (an older app answers `no-link`
+  for a site it has no link to), or the phone doesn't answer, it goes to bs-id's
+  passkey page as before ("Use passkey instead" skips the wait). Since 2026-12-02
+  no link is needed first: the phone approves a first sign-in to the site itself.
 - `bsextchallenge` issues a single-use challenge (`bs_LoginChallenge`, master key
   only, 3 minutes). The phone signs a bs-login statement naming this origin
   (`BS_API_ORIGIN`), the bs-id client (`BS_ID_CLIENT_ID`) and that challenge.

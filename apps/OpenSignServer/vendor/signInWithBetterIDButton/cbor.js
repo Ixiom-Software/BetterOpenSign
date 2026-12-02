@@ -1,11 +1,13 @@
-// Vendored from BetterSignApps server/signInWithBetterIDButton/src/cbor.js (commit cac8260a).
+// Vendored from BetterSignApps server/signInWithBetterIDButton/src/cbor.js (commit 45efc195).
 // Don't edit here: change it there and run
 //   node server/signInWithBetterIDButton/scripts/vendor.mjs <this folder> server
 // --- end of vendoring note ---
 // Minimal strict CBOR decoder for the phone's LoginStatement (bs_fill v1.3,
 // client/browserExtension/docs/PROTOCOL.md §1.3). Only what a statement uses: unsigned
-// ints, byte strings, text strings and maps with text keys, all definite-length
-// and shortest-form, map keys in canonical order. Anything else is rejected.
+// ints, byte strings, text strings, the simple values false and true (v1.11's
+// optional `nearby`) and maps with text keys, all definite-length and
+// shortest-form, map keys in canonical order. Anything else (null, undefined,
+// floats, tags, negative ints) is rejected.
 // The signature covers the raw bytes, so this only has to read them correctly.
 
 const dec = new TextDecoder("utf-8", { fatal: true });
@@ -38,6 +40,9 @@ export function decodeCbor(bytes) {
     return { major, n };
   };
   const item = () => {
+    // false (0xf4) and true (0xf5) are the only major-7 items allowed.
+    need(1);
+    if (bytes[i] === 0xf4 || bytes[i] === 0xf5) return bytes[i++] === 0xf5;
     const { major, n } = head();
     switch (major) {
       case 0: return n;

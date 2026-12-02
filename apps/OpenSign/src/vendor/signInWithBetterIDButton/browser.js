@@ -1,4 +1,4 @@
-// Vendored from BetterSignApps server/signInWithBetterIDButton/src/browser.js (commit cac8260a).
+// Vendored from BetterSignApps server/signInWithBetterIDButton/src/browser.js (commit 45efc195).
 // Don't edit here: change it there and run
 //   node server/signInWithBetterIDButton/scripts/vendor.mjs <this folder> button
 // --- end of vendoring note ---
@@ -9,12 +9,16 @@
 //                           page messages §11.1)
 //   startPasskeySignIn()    the passkey path: an authorization-code + PKCE
 //   takePasskeyCallback()   redirect to bs-id and back (web-signin-design.md)
-//   signInWithBetterID()  both: the extension if this browser is linked to
-//                           this site, otherwise the passkey
+//   signInWithBetterID()    both: the extension if it's there, otherwise (or
+//                           when the phone can't help) the passkey
 //
-// The first passkey sign-in links the browser ("Remember this browser" on
-// bs-id's page) when the site's bs-id client has `extensionLogin: true`. After
-// that, extensionSignIn() works on that site.
+// No earlier link is needed: when the extension is installed, the request
+// goes to the phone, which asks "First sign-in to this site?" the first time
+// and remembers the site after (passkey-free-web-signin.md §3.1). An older
+// app or extension that only signs in to linked sites answers `no-link`, and
+// this falls back to the passkey. Linking during a passkey sign-in ("Remember
+// this browser" on bs-id's page, clients with `extensionLogin: true`) still
+// works too.
 //
 // The page never talks to the relay or the phone: the extension does, and it
 // takes the page's origin from the browser, not from the page. So this has to
@@ -26,18 +30,31 @@
 /**
  * Sign in through the BetterID extension.
  *
- *   rp            the site's bs-id client id (what the link was made for)
+ *   rp            the site's bs-id client id (what the phone signs for)
  *   getChallenge  async () => challenge (base64url, 32 bytes) from the site's
- *                 server. Called only once the extension says this browser is
- *                 linked, so unlinked visitors cost the server nothing.
+ *                 server. Called only once the extension has answered, so
+ *                 visitors without it cost the server nothing.
  *   complete      async ({ statement, vladSig, challenge }) => value: send them
- *                 to the site's server. Throw to fail.
+ *                 to the site's server. Throw to fail. An error whose `code`,
+ *                 `error` or `body.error` is "nearby-required" (the site wants
+ *                 the phone nearby, and it wasn't) comes back as
+ *                 { result: "unavailable", reason: "nearby-required" }, so the
+ *                 caller offers the passkey.
  *   onStatus      optional (message) => void, for "Approve on your phone…"
+ *   onlyIfPaired  optional: skip the request (reason "not-paired") unless the
+ *                 extension says this browser is linked to the site or paired
+ *                 with a phone (`paired: true`, which the extension tells only
+ *                 IdP origins such as bs-id). Without it, only an explicit
+ *                 `paired: false` skips the request.
  *
  * Resolves to one of
  *   { result: "ok", value }             complete() returned value
- *   { result: "unavailable", reason }   use the passkey: no extension, not
- *                                       linked, phone offline, timed out…
+ *   { result: "unavailable", reason, detail? }
+ *                                       use the passkey: no extension, not
+ *                                       paired, no link (older app), phone
+ *                                       offline, timed out, nearby-required,
+ *                                       or the extension's own reason for an
+ *                                       error ("rate-limited", "busy", …)
  *   { result: "denied" }                the user said no on the phone
  *   { result: "failed", error }         the server refused the sign-in
  *
@@ -45,7 +62,7 @@
  * inline it: see extensionSignInSource().
  */
 export async function extensionSignIn({
-  rp, getChallenge, complete, onStatus = () => {}, helloTimeoutMs = 1500, requestTimeoutMs = 130000,
+  rp, getChallenge, complete, onStatus = () => {}, helloTimeoutMs = 1500, requestTimeoutMs = 130000, onlyIfPaired = false,
 }) {
   const ask = (type, extra, timeoutMs) => new Promise((resolve) => {
     const id = crypto.randomUUID();
@@ -66,7 +83,9 @@ export async function extensionSignIn({
 
   const hello = await ask("bs-login/hello", { rp }, helloTimeoutMs);
   if (!hello) return { result: "unavailable", reason: "no-extension" };
-  if (!hello.linked) return { result: "unavailable", reason: "not-linked" };
+  if (!hello.linked && (hello.paired === false || (onlyIfPaired && hello.paired !== true))) {
+    return { result: "unavailable", reason: "not-paired" };
+  }
 
   let challenge;
   try {
@@ -78,12 +97,20 @@ export async function extensionSignIn({
   const r = await ask("bs-login/request", { rp, challenge }, requestTimeoutMs);
   if (!r) return { result: "unavailable", reason: "timeout" };
   if (r.result === "denied") return { result: "denied" };
-  if (r.result !== "ok") return { result: "unavailable", reason: r.result || "error" };
+  if (r.result !== "ok") {
+    // An "error" says why in `reason` ("rate-limited", "busy", "not-paired",
+    // "unreachable", …): pass it on. Otherwise the result is the reason
+    // ("no-link", "timeout"), with the extension's `reason`, if any, as `detail`.
+    const reason = r.result === "error" ? r.reason || "error" : r.result || "error";
+    return { result: "unavailable", reason, ...(r.reason && r.reason !== reason ? { detail: r.reason } : {}) };
+  }
 
   onStatus("Signing in…");
   try {
     return { result: "ok", value: await complete({ statement: r.statement, vladSig: r.vladSig, challenge }) };
   } catch (error) {
+    const code = error && (error.code || error.error || (error.body && error.body.error));
+    if (code === "nearby-required") return { result: "unavailable", reason: "nearby-required" };
     return { result: "failed", error };
   }
 }
@@ -127,8 +154,11 @@ async function s256(verifier) {
  *   bsIdUrl      e.g. https://id.betterid.net
  *   clientId     the site's bs-id client id
  *   redirectUri  registered with bs-id for that client
+ *   passkeyOnly  ask for bs-id's passkey page straight away (bs_passkey=1).
+ *                Without it bs-id tries the extension first, from its own
+ *                page; pass it when this page already tried the extension.
  */
-export async function startPasskeySignIn({ bsIdUrl, clientId, redirectUri, scope = "openid" }) {
+export async function startPasskeySignIn({ bsIdUrl, clientId, redirectUri, scope = "openid", passkeyOnly = false }) {
   const flow = { state: randomB64url(32), nonce: randomB64url(16), verifier: randomB64url(32) };
   sessionStorage.setItem(FLOW_KEY, JSON.stringify(flow));
   const dest = new URL(bsIdUrl.replace(/\/$/, "") + "/authorize");
@@ -141,6 +171,7 @@ export async function startPasskeySignIn({ bsIdUrl, clientId, redirectUri, scope
     nonce: flow.nonce,
     code_challenge: await s256(flow.verifier),
     code_challenge_method: "S256",
+    ...(passkeyOnly ? { bs_passkey: "1" } : {}),
   }).toString();
   window.location.assign(dest.toString());
 }
@@ -183,13 +214,16 @@ export function takePasskeyCallback(search, { redirectUri }) {
  * ({ bsIdUrl, clientId, redirectUri, scope }); `rp` defaults to clientId.
  *
  * Resolves like extensionSignIn(), except that "unavailable" never comes
- * back: the page is on its way to bs-id instead ({ result: "redirecting" }).
+ * back: the page is on its way to bs-id instead ({ result: "redirecting" }),
+ * also when the site's server answered "nearby-required".
  */
 export async function signInWithBetterID(opts) {
   const r = await extensionSignIn({ rp: opts.clientId, ...opts });
   if (r.result !== "unavailable") return r;
-  await startPasskeySignIn(opts);
-  return { result: "redirecting", reason: r.reason };
+  // This page already tried the extension: bs-id's passkey page, not its
+  // extension page.
+  await startPasskeySignIn({ passkeyOnly: true, ...opts });
+  return { result: "redirecting", reason: r.reason, ...(r.detail ? { detail: r.detail } : {}) };
 }
 
 /** @deprecated The pre-rename name of signInWithBetterID(), for copies vendored before it. */

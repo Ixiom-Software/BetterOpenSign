@@ -58,6 +58,18 @@ describe('Sign in with BetterID through the extension (bsextlogin)', () => {
     expect(r.json.result.betterid).toBe(true);
   });
 
+  // Protocol v1.11: the app adds nearby: true when the request reached the
+  // phone over Bluetooth. Accepted (requireNearby isn't set); only true is.
+  it('signs in with a nearby statement, and refuses nearby: false', async () => {
+    const { id, userId } = await linkedIdentity();
+    const r = await run('bsextlogin', approve(id, await newChallenge(), { nearby: true }));
+    expect(r.status).toBe(200);
+    expect(r.json.result.objectId).toBe(userId);
+    const bad = await run('bsextlogin', approve(id, await newChallenge(), { nearby: false }));
+    expect(bad.json.code).toBe(101);
+    expect(bad.json.error).toMatch(/could not be verified/);
+  });
+
   it('uses a challenge once, even after a failed try', async () => {
     const { id } = await linkedIdentity();
     const ch = await newChallenge();

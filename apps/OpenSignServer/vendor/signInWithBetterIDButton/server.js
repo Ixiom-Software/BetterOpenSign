@@ -1,4 +1,4 @@
-// Vendored from BetterSignApps server/signInWithBetterIDButton/src/server.js (commit cac8260a).
+// Vendored from BetterSignApps server/signInWithBetterIDButton/src/server.js (commit 45efc195).
 // Don't edit here: change it there and run
 //   node server/signInWithBetterIDButton/scripts/vendor.mjs <this folder> server
 // --- end of vendoring note ---
@@ -28,6 +28,12 @@ export const STATEMENT_SKEW_S = 120;
 // A statement is about 250 bytes; anything far bigger isn't one.
 export const MAX_STATEMENT_BYTES = 8192;
 export const MAX_SIGNATURE_BYTES = 16384;
+
+// verifyExtensionLogin's error when `requireNearby` is set and the phone
+// didn't get the request over Bluetooth.
+export const NEARBY_REQUIRED = "nearby-required";
+export const NEARBY_REQUIRED_DESCRIPTION =
+  "this site needs your phone near this computer: bring it closer, or use a passkey";
 
 const B64URL_RE = /^[A-Za-z0-9_-]+$/;
 const enc = new TextEncoder();
@@ -61,8 +67,12 @@ export async function loginStatementDigest(statementBytes) {
 
 /**
  * Read a bs-login v1 statement: a canonical-CBOR map of exactly
- *   { v: 1, type: "bs-login", vlad, origin, rp, challenge, reqId, extSignPub, iat }.
- * Throws an Error naming what's wrong.
+ *   { v: 1, type: "bs-login", vlad, origin, rp, challenge, reqId, extSignPub, iat }
+ * plus, since protocol v1.11, an optional `nearby: true` (the request reached
+ * the phone over Bluetooth; docs/Technical/passkey-free-web-signin.md §4.1).
+ * The phone writes `nearby` only when it's true, so `nearby: false` or any
+ * other value is an error, as is any other key. The result's `nearby` is
+ * true or false. Throws an Error naming what's wrong.
  */
 export function parseLoginStatement(bytes) {
   const st = decodeCbor(bytes);
@@ -74,9 +84,15 @@ export function parseLoginStatement(bytes) {
   const s = {
     v: get("v", "number"), type: get("type", "string"), vlad: get("vlad", "bytes"), origin: get("origin", "string"),
     rp: get("rp", "string"), challenge: get("challenge", "bytes"), reqId: get("reqId", "bytes"),
-    extSignPub: get("extSignPub", "bytes"), iat: get("iat", "number"),
+    extSignPub: get("extSignPub", "bytes"), iat: get("iat", "number"), nearby: false,
   };
-  if (s.v !== 1 || s.type !== "bs-login" || st.size !== 9) throw new Error("not a bs-login v1 statement");
+  let size = 9;
+  if (st.has("nearby")) {
+    if (st.get("nearby") !== true) throw new Error("malformed statement.nearby: it must be true when present");
+    s.nearby = true;
+    size = 10;
+  }
+  if (s.v !== 1 || s.type !== "bs-login" || st.size !== size) throw new Error("not a bs-login v1 statement");
   return s;
 }
 
@@ -90,14 +106,24 @@ export function parseLoginStatement(bytes) {
  *   verify              async ({ vlad, nonce, signature }) => { ok, error?, unavailable? }
  *                       with hex strings: the verifier's POST /verify
  *                       (verifierClient() below, or the site's own client)
+ *   requireNearby       optional: refuse a statement without `nearby` (the
+ *                       request didn't reach the phone over Bluetooth). Checked
+ *                       after the signature, so only a genuine statement gets
+ *                       this answer: { ok: false, status: 403,
+ *                       error: "nearby-required" }. The page should offer the
+ *                       passkey, which bs-id accepts by policy: a hybrid
+ *                       (phone) passkey proves proximity, the desktop
+ *                       provider (Touch ID, Windows Hello) doesn't.
  *
- * Returns { ok: true, vladHex, statement } or
- *         { ok: false, status, error, description } (OAuth-style error codes).
+ * Returns { ok: true, vladHex, nearby, statement } or
+ *         { ok: false, status, error, description } (OAuth-style error codes,
+ *         plus "nearby-required").
  * Only the challenge's single use is left to the caller: take it after this
  * succeeds (or before, if the store can't count attempts).
  */
 export async function verifyExtensionLogin({
   statement, vladSig, origin, rp, challenge, verify, now = Math.floor(Date.now() / 1000), maxSkewS = STATEMENT_SKEW_S,
+  requireNearby = false,
 }) {
   const fail = (status, error, description) => ({ ok: false, status, error, description });
   for (const [k, v, max] of [["statement", statement, MAX_STATEMENT_BYTES], ["vladSig", vladSig, MAX_SIGNATURE_BYTES]]) {
@@ -132,7 +158,8 @@ export async function verifyExtensionLogin({
     if (v && v.unavailable) return fail(503, "temporarily_unavailable", "the verifier couldn't check the signature: " + why);
     return fail(401, "access_denied", "the phone's signature didn't verify: " + why);
   }
-  return { ok: true, vladHex, statement: s };
+  if (requireNearby && !s.nearby) return fail(403, NEARBY_REQUIRED, NEARBY_REQUIRED_DESCRIPTION);
+  return { ok: true, vladHex, nearby: s.nearby, statement: s };
 }
 
 /**

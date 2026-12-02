@@ -1,4 +1,4 @@
-// Vendored from BetterSignApps server/signInWithBetterIDButton/src/button.js (commit cac8260a).
+// Vendored from BetterSignApps server/signInWithBetterIDButton/src/button.js (commit 45efc195).
 // Don't edit here: change it there and run
 //   node server/signInWithBetterIDButton/scripts/vendor.mjs <this folder> button
 // --- end of vendoring note ---
@@ -216,12 +216,16 @@ export class BetterIDSignInButton extends Base {
     }
   }
 
+  // The button has already tried the extension, so bs-id's passkey page
+  // straight away (not bs-id's extension page, which would ask the phone again).
   async #passkey() {
     this.#show("");
     this.#fallback.hidden = true;
     this.#setBusy(true);
     try {
-      await startPasskeySignIn({ bsIdUrl: this.bsIdUrl, clientId: this.clientId, redirectUri: this.redirectUri });
+      await startPasskeySignIn({
+        bsIdUrl: this.bsIdUrl, clientId: this.clientId, redirectUri: this.redirectUri, passkeyOnly: true,
+      });
     } catch (e) {
       this.#failed("passkey", e);
     }
