@@ -7,6 +7,7 @@ import {
   link,
   mkMember,
   mkTenant,
+  ptr,
   req,
   signIn,
 } from './support/lib.js';
@@ -150,22 +151,34 @@ describe('Users page: BetterID identities', () => {
 
   describe('as an org admin', () => {
     let orgAdmin;
+    let orgMember;
     beforeAll(async () => {
-      orgAdmin = await mkMember(tenant, 'contracts_OrgAdmin');
+      const org = await req('POST', `${PARSE}/classes/contracts_Organizations`, {
+        headers: MASTER,
+        body: { Name: 'Org', TenantId: ptr('partners_Tenant', tenant) },
+      });
+      const inOrg = { OrganizationId: ptr('contracts_Organizations', org.json.objectId) };
+      orgAdmin = await mkMember(tenant, 'contracts_OrgAdmin', inOrg);
+      orgMember = await mkMember(tenant, 'contracts_User', inOrg);
     });
 
-    it('can list and link within the tenant', async () => {
+    it('can list and link within their organization', async () => {
       const id = identity();
-      const r = await call(orgAdmin, 'bsidentitysave', { vlad: id.vlad, userId: member.userId });
+      const r = await call(orgAdmin, 'bsidentitysave', { vlad: id.vlad, userId: orgMember.userId });
       expect(r.status).toBe(200);
       const list = (await call(orgAdmin, 'bsidentitylist')).json.result;
       expect(list.identities.some(i => i.vlad === id.vlad)).toBe(true);
+      expect(list.accounts.map(a => a.userId).sort()).toEqual(
+        [orgAdmin.userId, orgMember.userId].sort()
+      );
+      const outside = await call(orgAdmin, 'bsidentitysave', {
+        vlad: identity().vlad,
+        userId: member.userId,
+      });
+      expect(outside.json.code).toBe(119);
     });
 
-    // Known issue (BetterIDUpdates.md, Follow-ups): an org admin can link a
-    // VLAD they hold to the tenant admin and sign in as them. Enable this spec
-    // when bsIdentityAdmin.js applies updateuserbyadmin's org-admin rules.
-    xit("can't link a VLAD to the tenant admin, or touch the tenant admin's links", async () => {
+    it("can't link a VLAD to the tenant admin, or touch the tenant admin's links", async () => {
       const id = identity();
       const r = await call(orgAdmin, 'bsidentitysave', {
         vlad: id.vlad,

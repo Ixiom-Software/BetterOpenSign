@@ -53,7 +53,12 @@ const AddUser = (props) => {
 
   const getTeamList = async () => {
     setFormdata((prev) => ({ ...prev, password: generatePassword(12) }));
-    const teamRes = await Parse.Cloud.run("getteams", { active: true });
+    // props.organization: another organization the tenant Admin picked on
+    // the Users page; otherwise the caller's own.
+    const teamRes = await Parse.Cloud.run("getteams", {
+      active: true,
+      organizationId: props.organization?.objectId
+    });
     if (teamRes.length > 0) {
       const _teamRes = JSON.parse(JSON.stringify(teamRes));
       setTeamList(_teamRes);
@@ -102,7 +107,7 @@ const AddUser = (props) => {
               team: formdata.team,
               timezone: timezone,
               tenantId: localStorage.getItem("TenantId"),
-              organization: {
+              organization: props.organization || {
                 objectId: localUser?.OrganizationId?.objectId,
                 company: localUser?.Company
               },

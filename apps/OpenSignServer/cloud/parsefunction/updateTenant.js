@@ -11,7 +11,9 @@ export default async function updateTenant(request) {
 
   // Derive the caller's tenant and role server-side. Never trust the
   // client-supplied tenantId: an authenticated user may only update their own
-  // tenant and must hold an admin role to do so.
+  // tenant and must be its Admin. Not an OrgAdmin: the tenant's email
+  // templates go out for every organization in it, and license teams'
+  // organizations share the hosted site's tenant.
   const callerQuery = new Parse.Query('contracts_Users');
   callerQuery.equalTo('UserId', {
     __type: 'Pointer',
@@ -24,7 +26,7 @@ export default async function updateTenant(request) {
     throw new Parse.Error(Parse.Error.OBJECT_NOT_FOUND, 'User not found.');
   }
   const callerRole = callerExtUser.get('UserRole');
-  if (callerRole !== 'contracts_Admin' && callerRole !== 'contracts_OrgAdmin') {
+  if (callerRole !== 'contracts_Admin') {
     throw new Parse.Error(Parse.Error.OPERATION_FORBIDDEN, 'Unauthorized.');
   }
   const callerTenantId = callerExtUser.get('TenantId')?.id;

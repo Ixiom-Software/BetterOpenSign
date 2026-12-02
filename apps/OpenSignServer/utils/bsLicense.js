@@ -8,12 +8,15 @@
 //   which the Team seats page uses acting for the signed-in admin's VLAD.
 //
 // bs-id (client bs-opensign, with a `license` setting) checks the app's
-// license presentation offline and puts, in the id_token:
-//   license: { jti, team, team_name, product, plan, exp }
+// license presentation offline: since license v2 (2026-12-02), a seat
+// certificate from the license CA that lasts an hour, checked against pinned
+// CA certificates. It puts, in the id_token:
+//   license: { jti (the certificate's serial), team, team_name, product,
+//              plan, exp (its notAfter) }
 //   entitlements: ["docsign.send", ...]
 //   team: "<team id>"
 // The id_token's own signature (bsidlogin.js verifyIdToken) is what we trust;
-// nothing here re-checks the license JWS.
+// nothing here re-checks the certificate.
 //
 // Env:
 //   BS_LICENSE_PROVISIONING  "true": a VLAD with no account but a valid seat

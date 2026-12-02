@@ -1,9 +1,10 @@
 // Users page: BetterID identities (VLAD -> account links, bs_Identity, see
 // utils/bsIdentity.js). Admins only (contracts_Admin / contracts_OrgAdmin).
 //
-// An admin sees and edits links to accounts in their own tenant, plus the
-// unassigned rows (VLADs that tried to sign in and aren't linked yet), and can
-// only link a VLAD to an account in their tenant.
+// An admin sees and edits links to accounts in their own tenant (an OrgAdmin:
+// their own organization, minus the tenant Admin), plus the unassigned rows
+// (VLADs that tried to sign in and aren't linked yet), and can only link a
+// VLAD to one of those accounts.
 //
 //   bsidentitylist   {}                                   -> { identities, accounts }
 //   bsidentitysave   { id?, vlad?, userId?, label?, active? } -> identity
@@ -38,6 +39,19 @@ export async function adminScope(request) {
     className: 'partners_Tenant',
     objectId: tenantId,
   });
+  // An OrgAdmin (a license team's admin, say: they share the hosted site's
+  // tenant) gets only their own organization, and never the tenant Admin:
+  // linking a VLAD to an account is signing in as it.
+  if (caller.get('UserRole') === 'contracts_OrgAdmin') {
+    const orgId = caller.get('OrganizationId')?.id;
+    if (!orgId) throw forbidden();
+    usersQuery.equalTo('OrganizationId', {
+      __type: 'Pointer',
+      className: 'contracts_Organizations',
+      objectId: orgId,
+    });
+    usersQuery.notEqualTo('UserRole', 'contracts_Admin');
+  }
   const extUsers = await usersQuery.findAll({ useMasterKey: true });
   const accounts = {};
   for (const ext of extUsers) {

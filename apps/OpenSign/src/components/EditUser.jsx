@@ -22,7 +22,14 @@ const labelSx = {
 };
 const inputSx = { "& .MuiInputBase-input": { fontSize: "0.75rem" } };
 
-const EditUser = ({ user, isSelf, showAlert, onSaved, onClose }) => {
+const EditUser = ({
+  user,
+  isSelf,
+  organizationId,
+  showAlert,
+  onSaved,
+  onClose
+}) => {
   const { t } = useTranslation();
   const role = user?.UserRole?.replace("contracts_", "") || "";
   const roleLocked = role === "Admin" || isSelf;
@@ -38,13 +45,16 @@ const EditUser = ({ user, isSelf, showAlert, onSaved, onClose }) => {
   useEffect(() => {
     (async () => {
       try {
-        const res = await Parse.Cloud.run("getteams", { active: true });
+        const res = await Parse.Cloud.run("getteams", {
+          active: true,
+          organizationId
+        });
         setTeamList(JSON.parse(JSON.stringify(res)));
       } catch (err) {
         console.log("Err in getteams", err);
       }
     })();
-  }, []);
+  }, [organizationId]);
 
   // Teams the user is in but that aren't in the active list (inactive ones)
   // stay selectable so saving doesn't silently drop them.

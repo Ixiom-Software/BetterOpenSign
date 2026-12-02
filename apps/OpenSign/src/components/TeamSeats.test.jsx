@@ -45,7 +45,8 @@ const seats = [
     state: "active",
     requested_at: 1800000000,
     claimed_at: 1800000000,
-    license_exp: 1802592000,
+    cert_serial: "4f1c",
+    cert_not_after: 1800003600,
     account: { name: "Ada", email: "ada@example.com" }
   },
   {
@@ -53,7 +54,8 @@ const seats = [
     state: "pending",
     requested_at: 1800000100,
     claimed_at: null,
-    license_exp: null,
+    cert_serial: null,
+    cert_not_after: null,
     account: null
   }
 ];
