@@ -46,6 +46,61 @@ as they were.
   falls back to the passkey (unused here).
 - Tests: `src/pages/Login.test.jsx` expects `passkeyOnly: true` on the fallback.
 
+### 2026-12-02: an OrgAdmin stays in their organization; team admins follow the license service
+
+License teams' organizations share the hosted site's tenant, and each team's
+admin is an OrgAdmin (2026-11-27), so before `BS_LICENSE_PROVISIONING` goes
+on, nothing an OrgAdmin or a member can do may reach another organization or
+the tenant Admin. This closes two Follow-ups ("An org admin can sign in as
+the tenant admin", "Users can change their own role") and two team seat gaps
+(issue #38).
+
+- **BetterID identities** (`adminScope`, `bsIdentityAdmin.js`): an OrgAdmin
+  gets only their own organization's accounts, never the tenant Admin's, so
+  they can only list, link, change or remove links to those (and the
+  unassigned sign-in attempts, as before). An OrgAdmin with no organization is
+  refused. Team seats (`bsLicenseAdmin.js`) uses the same scope to name seat
+  holders.
+- **Role, tenant, organization, teams and `UserId` of a `contracts_Users` row**
+  change only with the master key (`contractsUsersBeforeSave.js`): a session
+  can't make itself `contracts_Admin`, move to another organization or join a
+  team through the REST API. Saving the same values again is allowed (pages
+  resend what they loaded); the profile, tours and `IsDisabled` save as before.
+  `adduser` now saves the row with the master key (it checks the caller first).
+- **Upstream functions an OrgAdmin could use across the tenant:**
+  `getuserlistbyorg` (another organization: the tenant Admin only),
+  `resetpassword` (OrgAdmin: their organization only) and `updatetenant` (the
+  tenant's email templates go out for every organization: the tenant Admin
+  only).
+- **The tenant Admin sees every organization's users.** The Users page has an
+  organization picker for them when the tenant has more than one (license
+  teams are marked); the list, Add user and Edit user then work on that
+  organization. New `getorganizations` (tenant Admin only: `[{ objectId,
+  name, isActive, licenseTeam, own }]`); `getteams` takes `organizationId`
+  (another organization: tenant Admin only, same tenant).
+- **A team admin's role follows the license service on each sign-in**, not
+  only when the account is made: a bs-id sign-in with a seat for the account's
+  own team asks the product API (`GET /v1/product/teams` as that VLAD;
+  `syncTeamAdminRole`, `utils/bsLicenseAccounts.js`). Listed as an admin ->
+  `contracts_OrgAdmin`; not listed -> `contracts_User`. The tenant Admin is
+  never changed, nor anything if the service can't be asked or there's no
+  `LICENSE_PRODUCT_TOKEN`. Logged as `bslicense_role_changed`. An OrgAdmin
+  set by hand in a team's organization is set back to `contracts_User` on
+  their next sign-in unless the license service lists them.
+- **License v2 (BetterSignApps, 2026-12-02).** Seats are now one-hour
+  certificates from the license CA instead of JWTs with day-long status
+  assertions. Nothing here changes: bs-id still puts the same `license`
+  (`jti` is the certificate serial, `exp` its notAfter), `entitlements` and
+  `team` claims in the id_token, and the product API is the same, except a
+  seat's `license_exp` is now `cert_serial` and `cert_not_after` (nothing here
+  showed it). Comments, the mock license service and the docs now say so; a
+  removed member is stopped within the hour, not the day, with the gate on.
+- **`team-seats.*` in every language** (de, es, fr, hi, it, kr), and the
+  picker's `users-organization`, `users-license-team`, `users-org-inactive`.
+- **Tests:** `spec/bsapi-integration/org-scope.spec.js` (new), the org-admin
+  spec in `bsidentity-admin.spec.js` turned back on, role re-check in
+  `bslicense.spec.js`, `EditUser.test.jsx`.
+
 ### 2026-11-27: team seat licenses
 
 **Deployed 2026-11-27:** API release v25 (`cae53bb`; the
@@ -96,7 +151,8 @@ this site it checks their license and puts it in the id_token:
   organizations aren't gated anywhere.
 - **Removing a seat** at the license service is enforced only by the gate:
   the member's next bs-id sign-in has no valid license (its status assertion
-  lasts at most a day). With `BS_LICENSE_REQUIRED` off, their account here
+  lasts at most a day; since license v2 on 2026-12-02, a one-hour
+  certificate, so within the hour). With `BS_LICENSE_REQUIRED` off, their account here
   keeps working; turn it off on the Users page if needed.
 - **Team seats** on the Users page, under BetterID identities: for each team
   the admin's BetterID identity administers at the license service, seats used
@@ -1091,7 +1147,7 @@ Server (`apps/OpenSignServer/`):
 | File | What we changed | Since |
 |---|---|---|
 | `index.js` | Public file uploads (`FILE_UPLOAD_PUBLIC`), `Content-Length` exposed cross-origin | 2026-10-07 |
-| `cloud/main.js` | Registers our cloud functions (`betteridlogin`, `bsidlogin`, `bsidentity*`, `updateuserbyadmin`, `bsphonesign*`, `inpersonassign*`, `mailinbox*`, `bslicense*`) and the `bs_Identity` save hook; `beforeLogin` hook blocking password sign-in ("Sign in with BetterID") | 2026-10-06 → 11-27 |
+| `cloud/main.js` | Registers our cloud functions (`betteridlogin`, `bsidlogin`, `bsidentity*`, `updateuserbyadmin`, `bsphonesign*`, `inpersonassign*`, `mailinbox*`, `bslicense*`, `getorganizations`) and the `bs_Identity` and `contracts_Users` save hooks; `beforeLogin` hook blocking password sign-in ("Sign in with BetterID") | 2026-10-06 → 12-02 |
 | `cloud/customRoute/customApp.js` | Mounts the desktop API router (`bsapi`) at `/api/v1`, and `POST /inbound/mail` (`inboundMail.js`) | 2026-11-14 → 11-25 |
 | `cloud/parsefunction/pdf/PDF.js` | Append-only signing once a VLAD signed; signing commits as a compare-and-swap on `SignRevision`; the seal goes through `utils/seal.js`; email logo is `emailLogoUrl`; `signPdf` refuses `InPerson` documents | 2026-11-14 → 11-25 |
 | `Utils.js` | `saveFileUsage` takes the tenant to count against (emailed PDFs, 2026-11-25); `appName` is Better DocSign (BetterSign, then BetterID, until 2026-11-23); adds `companyName` (BetterID, for copyright lines), `supportEmail` (default `contact@betterid.net`), `emailLogoUrl` (default `docsign.betterid.net`), `spamReportMsg`; `mailTemplate` logo | 2026-11-16 → 11-22 |
@@ -1108,6 +1164,11 @@ Server (`apps/OpenSignServer/`):
 | `cloud/customRoute/deleteAccount/deleteUtils.js`, `deleteUser.js` | Share `emailOtp.js` constants; constant-time code comparison; `deleteUser` also deletes the user's emailed-PDF addresses (`deleteMailInboxes`, step 4b) | 2026-11-13 → 11-25 |
 | `cloud/parsefunction/sendDeleteUserMail.js`, `cloud/customRoute/deleteAccount/deleteUtils.js` | Copyright line names `companyName` (BetterID), not the app | 2026-11-23 |
 | `package.json`, `package-lock.json` | `@cantoo/pdf-lib`, `mailparser`, `mailauth`; test scripts `test:bsapi`, `test:bsapi:integration` | 2026-11-14 → 11-25 |
+| `cloud/parsefunction/getUserListByOrg.js` | Another organization's users: the tenant Admin only (upstream: any OrgAdmin in the tenant) | 2026-12-02 |
+| `cloud/parsefunction/getTeams.js` | `organizationId` param: another organization's teams for the tenant Admin; no crash for a caller without an organization | 2026-12-02 |
+| `cloud/parsefunction/addUser.js` | Saves the `contracts_Users` row with the master key (`contractsUsersBeforeSave.js`) | 2026-12-02 |
+| `cloud/parsefunction/resetPassword.js` | An OrgAdmin only in their own organization | 2026-12-02 |
+| `cloud/parsefunction/updateTenant.js` | The tenant Admin only (upstream: OrgAdmins too) | 2026-12-02 |
 | `.env.example` (repo root) | Seal settings (`SEAL_BACKEND`, `BS_SERVICE_IDENTITY_*`); emailed-PDF settings (`BS_INBOUND_MAIL_*`); team seat licenses (`BS_LICENSE_*`, `LICENSE_*`) | 2026-11-15 → 11-27 |
 
 Frontend (`apps/OpenSign/`). Almost every file under `src/` was also restyled
@@ -1123,7 +1184,8 @@ changes:
 | `src/i18n.js` | `supportedLngs` instead of the removed `whitelist`; `ko` → `kr`; sets `<html lang>` | 2026-11-15 |
 | `src/components/pdf/SelectLanguage.jsx` | Value read from i18n (no local copy); "Language" label and globe icon; "Español" spelling | 2026-11-15 |
 | `src/pages/GuestLogin.jsx` | 6-digit code input; sends `docId`; shows server errors | 2026-11-13 |
-| `src/pages/UserList.jsx` | Reset-password action removed; Edit user action; BetterID identities section; Team seats section | 2026-11-13 → 11-27 |
+| `src/pages/UserList.jsx` | Reset-password action removed; Edit user action; BetterID identities section; Team seats section; organization picker for the tenant Admin | 2026-11-13 → 12-02 |
+| `src/components/AddUser.jsx` | `organization` prop: adds to the organization the Users page shows (its teams from `getteams`) | 2026-12-02 |
 | `src/json/ReportJson.js` | `usersActions`: reset password removed, Edit added; Templates row menu: "Sign in person" (action `inperson`) | 2026-11-13 → 11-25 |
 | `src/pages/UserProfile.jsx` | Change Password button removed; "code sent" only on success; "Email PDFs to Better DocSign" card (`MailInboxCard`) under the profile | 2026-11-13 → 11-25 |
 | `src/pages/SignyourselfPdf.jsx`, `src/components/pdf/VerifyEmail.jsx` | 6-digit codes; "code sent" only on success; `SignyourselfPdf` passes the document id to Sign on phone | 2026-11-13 → 11-15 |
@@ -1140,8 +1202,8 @@ changes:
 | `src/reports/template/TemplatesReport.jsx` | `inperson` action opens `/in-person?templateId=` (also in the `APP_NAME` row below) | 2026-11-25 |
 | `src/components/Header.jsx`, `Footer.jsx`, `FullScreenButton.jsx`, `ThemeToggle.jsx`, `sidebar/Menu.jsx`, `Sidebar.jsx`, `SubMenu.jsx`, `src/layout/HomeLayout.jsx` | BetterID brand (ink top bar, wordmark, green pills, brand footer); Change Password menu item removed; footer links our source and AGPL-3.0 license, "Built on OpenSign", copyright `© 2026 BetterID` | 2026-11-06 → 11-23 |
 | `src/index.css`, `src/styles/dark-theme-improvements.css`, `tailwind.config.js`, `index.html`, `public/manifest.json` | Brand colours and DaisyUI themes, theme-color; manifest name Better DocSign (short name DocSign) | 2026-11-06 → 11-22 |
-| `public/locales/en/translation.json` | `signer-link-hint`, `bs-identities.*`, edit-user strings, `phone-sign.*`, `in-person.*`, `sidebar.Sign in person`, `btnLabel.Sign in person`, `mail-inbox.*`, `team-seats.*` (English only; other languages fall back); `home.*`; `no-account.*` | 2026-11-13 → 11-27 |
-| `public/locales/{es,fr,it,de,hi,kr}/translation.json` | `signer-link-hint`, `home.*` (home page), `no-account.*` (the no-account page), appended at the end | 2026-11-15 → 11-26 |
+| `public/locales/en/translation.json` | `signer-link-hint`, `bs-identities.*`, edit-user strings, `phone-sign.*`, `in-person.*`, `sidebar.Sign in person`, `btnLabel.Sign in person`, `mail-inbox.*`, `team-seats.*`, `users-organization`, `users-license-team`, `users-org-inactive` (the last four also in the other languages; the rest English only, other languages fall back); `home.*`; `no-account.*` | 2026-11-13 → 12-02 |
+| `public/locales/{es,fr,it,de,hi,kr}/translation.json` | `signer-link-hint`, `home.*` (home page), `no-account.*` (the no-account page), `team-seats.*`, `users-organization`, `users-license-team`, `users-org-inactive`, appended at the end | 2026-11-15 → 12-02 |
 | `public/locales/*/translation.json` (all seven) | Values name the site Better DocSign and the identity BetterID (BetterSign until 2026-11-22) instead of OpenSign / OpenSign™, and `contact@betterid.net` (`contact@bettersign.ing` until 2026-11-22) instead of `*@opensignlabs.com`; keys unchanged | 2026-11-16 → 11-22 |
 | `package.json`, `package-lock.json` | MUI v7, `@cantoo/pdf-lib`, `patch-package` postinstall | 2026-10-07 → 11-14 |
 
@@ -1171,7 +1233,8 @@ changes them, drop the change; if upstream adds new imports of them, remove thos
   `cloud/parsefunction/mailInbox.js`, `spec/bsapi-integration/inboundmail.spec.js`,
   `spec/bsapi/inboundWorker.spec.js`, the Email Worker `deploy/cloudflare-inbound-mail/`.
 - **Sign-in and admin cloud functions:** `cloud/parsefunction/bsidlogin.js`,
-  `betteridlogin.js`, `emailOtp.js`, `bsIdentityAdmin.js`, `updateUserByAdmin.js`.
+  `betteridlogin.js`, `emailOtp.js`, `bsIdentityAdmin.js`, `updateUserByAdmin.js`,
+  `getOrganizations.js`, `contractsUsersBeforeSave.js`.
 - **Frontend:** `src/theme/md3Theme.js`, `src/theme/ThemeModeProvider.jsx`,
   `src/constant/bsid.js` (+ test), `src/components/BetterIDSignInButton.jsx`,
   `src/vendor/signInWithBetterIDButton/*` (vendored), `src/components/BrandHero.jsx`, `BsIdentities.jsx`,
@@ -1217,32 +1280,14 @@ changes them, drop the change; if upstream adds new imports of them, remove thos
 
 ## Follow-ups
 
-Known issues, found in review on 2026-11-15:
+Known issues, found in review on 2026-11-15 (two fixed 2026-12-02: an org
+admin signing in as the tenant admin, and users changing their own role):
 
-- **An org admin can sign in as the tenant admin (security, fix first).** The
-  BetterID identities functions (`cloud/parsefunction/bsIdentityAdmin.js`) let
-  org admins in and offer every account in the tenant. So an org admin can link a
-  VLAD they hold to the tenant admin's account, turn it on and sign in as them. They
-  can also change or remove the tenant admin's links and link to users in other
-  organizations. `updateuserbyadmin` already has the right rules (org admins only in
-  their organization, never the tenant admin); `bsIdentityAdmin.js` should apply the
-  same ones. Pending spec: `bsidentity-admin.spec.js`, "as an org admin … can't link
-  a VLAD to the tenant admin". Until then, only give the OrgAdmin role to people you
-  would trust as tenant admin.
 - **Unassigned sign-in attempts are shared by every tenant.** Any tenant's admin
   sees them and can link one to an account in their tenant, so its owner would
   sign into that tenant. Harmless while docsign has one tenant. Fix: show unassigned
   rows only to `contracts_Admin`, or record which site the attempt came from.
   Pending spec: "doesn't show another tenant's admins the unassigned sign-in attempts".
-- **Users can change their own role (upstream, security).** A user's own
-  `contracts_Users` row is writable with their session (the ACL `adduser` sets), and
-  nothing checks saves to that class. So a user can set their own `UserRole` to
-  `contracts_Admin` through the REST API, which also gets around
-  `updateuserbyadmin`'s rules. The same goes for `TeamIds`, which
-  `inpersonassign` uses to decide who you may assign to: a user who adds a team
-  to their own row can assign to its members. Fix: a `beforeSave` on `contracts_Users` that lets
-  only the master key change `UserRole`, `TenantId`, `OrganizationId` and `TeamIds`
-  (check upstream's own pages that save this class first).
 - **Sign-in is refused for a moment after deploying the `Active` flag.** Migrations
   run in the background after the server starts taking requests (`index.js`). Until
   `20261115150000-bs_identity_active_flag` has run, existing `bs_Identity` rows have
@@ -1256,12 +1301,6 @@ Known issues, found in review on 2026-11-15:
   use it; a check that `CreatedBy` is the caller and the signers are the
   caller's contacts would close it for everything else.
 
-- **Team seats: the tenant admin can't see team organizations on the Users
-  page.** `getuserlistbyorg` lists only the caller's own organization, so the
-  tenant admin doesn't see team members there. An organization picker for the
-  tenant admin would fix it. Also, only a team admin's *first* sign-in (when
-  the account is made) checks whether they're a team admin; one added later
-  needs the tenant admin to make them OrgAdmin.
 - **Team seats: removing a seat doesn't turn off the account here** unless
   `BS_LICENSE_REQUIRED` is on (see the change log). With the gate on, team
   members can't use the extension sign-in or the desktop app until those

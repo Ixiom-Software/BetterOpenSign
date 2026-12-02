@@ -140,7 +140,8 @@ describe('Team seat licenses', () => {
                 state: 'active',
                 requested_at: 1,
                 claimed_at: 1,
-                license_exp: 2,
+                cert_serial: '01',
+                cert_not_after: 2,
               },
               { vlad: 'aa'.repeat(40), state: 'pending', requested_at: 2, claimed_at: null },
             ],
@@ -358,13 +359,72 @@ describe('Team seat licenses', () => {
       expect(r2.status).toBe(200);
       expect((await extOf(r2.json.result.objectId)).UserRole).toBe('contracts_User');
     });
+
+    it('is re-checked on each sign-in with a seat for the team', async () => {
+      process.env.BS_LICENSE_PROVISIONING = 'true';
+      process.env.LICENSE_URL = `http://localhost:${LICENSE_PORT}`;
+      process.env.LICENSE_PRODUCT_TOKEN = 'product-secret';
+      const team = `t${tag()}`;
+      const id = identity();
+      teamAdmins.set(id.vlad, []);
+      const first = await bsidlogin(id.vlad, seat(team));
+      const userId = first.json.result.objectId;
+      expect((await extOf(userId)).UserRole).toBe('contracts_User');
+
+      // Made an admin in the license service: OrgAdmin from the next sign-in.
+      teamAdmins.set(id.vlad, [team]);
+      expect((await bsidlogin(id.vlad, seat(team))).json.result.objectId).toBe(userId);
+      expect((await extOf(userId)).UserRole).toBe('contracts_OrgAdmin');
+
+      // Can't ask the service, or no seat on this sign-in: no change.
+      teamAdmins.set(id.vlad, []);
+      process.env.LICENSE_URL = 'http://localhost:1';
+      expect((await bsidlogin(id.vlad, seat(team))).status).toBe(200);
+      process.env.LICENSE_URL = `http://localhost:${LICENSE_PORT}`;
+      expect((await bsidlogin(id.vlad)).status).toBe(200);
+      expect((await extOf(userId)).UserRole).toBe('contracts_OrgAdmin');
+
+      // No longer an admin there: back to contracts_User.
+      expect((await bsidlogin(id.vlad, seat(team))).status).toBe(200);
+      expect((await extOf(userId)).UserRole).toBe('contracts_User');
+    });
+
+    it("never changes the tenant Admin's role", async () => {
+      process.env.BS_LICENSE_PROVISIONING = 'true';
+      process.env.LICENSE_URL = `http://localhost:${LICENSE_PORT}`;
+      process.env.LICENSE_PRODUCT_TOKEN = 'product-secret';
+      const team = `t${tag()}`;
+      const id = identity();
+      teamAdmins.set(id.vlad, []);
+      const r = await bsidlogin(id.vlad, seat(team));
+      const ext = await extOf(r.json.result.objectId);
+      await req('PUT', `${PARSE}/classes/contracts_Users/${ext.objectId}`, {
+        headers: MASTER,
+        body: { UserRole: 'contracts_Admin' },
+      });
+      expect((await bsidlogin(id.vlad, seat(team))).status).toBe(200);
+      expect((await extOf(r.json.result.objectId)).UserRole).toBe('contracts_Admin');
+    });
   });
 
   describe('Team seats functions', () => {
     let admin;
 
     beforeAll(async () => {
-      admin = await mkMember(tenantId, 'contracts_OrgAdmin');
+      const org = await req('POST', `${PARSE}/classes/contracts_Organizations`, {
+        headers: MASTER,
+        body: {
+          Name: 'Seats',
+          TenantId: { __type: 'Pointer', className: 'partners_Tenant', objectId: tenantId },
+        },
+      });
+      admin = await mkMember(tenantId, 'contracts_OrgAdmin', {
+        OrganizationId: {
+          __type: 'Pointer',
+          className: 'contracts_Organizations',
+          objectId: org.json.objectId,
+        },
+      });
       adminId = identity();
       await link(adminId, admin.userId);
     });

@@ -39,7 +39,11 @@ import {
   licenseFromClaims,
   signInDecision,
 } from '../../utils/bsLicense.js';
-import { licenseTeamOfUser, provisionAccount } from '../../utils/bsLicenseAccounts.js';
+import {
+  licenseTeamOfUser,
+  provisionAccount,
+  syncTeamAdminRole,
+} from '../../utils/bsLicenseAccounts.js';
 
 const B64URL_RE = /^[A-Za-z0-9_-]+$/;
 const JWKS_TTL_MS = 10 * 60 * 1000;
@@ -169,8 +173,12 @@ export async function signInVlad(vlad, event, claims) {
   let account = await accountForVlad(vlad);
   const config = licenseConfig();
   const license = claims ? licenseFromClaims(claims) : null;
+  // The account's license team: for the gate, and to keep a team member's
+  // admin role in step with the license service.
   const accountTeam =
-    account.user && config.required ? await licenseTeamOfUser(account.user.id) : null;
+    account.user && (config.required || (license?.ok && config.productToken))
+      ? await licenseTeamOfUser(account.user.id)
+      : null;
   const decision = signInDecision({ account, license, accountTeam, config });
   if (license && !license.ok && license.reason !== 'no_license') {
     console.log(
@@ -227,6 +235,14 @@ export async function signInVlad(vlad, event, claims) {
     );
   }
   const { user, email } = account;
+
+  // A seat for the account's own team: made (or no longer) an admin of it in
+  // the license service since the last sign-in? A new account already is.
+  if (license?.ok && accountTeam && license.license.team === accountTeam) {
+    await syncTeamAdminRole(user.id, vlad, accountTeam, config).catch(e => {
+      console.log(JSON.stringify({ event: `${event}_role_sync_failed`, error: e.message }));
+    });
+  }
 
   // 4. Session for that account, remembered as a BetterID session (for
   // "Sign on phone", utils/bsWebSession.js). The sign-in doesn't depend on

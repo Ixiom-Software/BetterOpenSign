@@ -29,7 +29,7 @@ export default async function getUserListByOrg(req) {
       const callerTenantId = callerExtUser.get('TenantId')?.id;
       const callerOrgId = callerExtUser.get('OrganizationId')?.id;
       const callerRole = callerExtUser.get('UserRole');
-      const isAdmin = callerRole === 'contracts_Admin' || callerRole === 'contracts_OrgAdmin';
+      const isAdmin = callerRole === 'contracts_Admin';
 
       const orgQuery = new Parse.Query('contracts_Organizations');
       const targetOrg = await orgQuery.get(OrganizationId, { useMasterKey: true });
@@ -37,7 +37,8 @@ export default async function getUserListByOrg(req) {
       if (!callerTenantId || targetOrg.get('TenantId')?.id !== callerTenantId) {
         throw new Parse.Error(Parse.Error.OPERATION_FORBIDDEN, 'Unauthorized.');
       }
-      // Non-admins may only list their own organization.
+      // Only the tenant Admin may list another organization (an OrgAdmin's
+      // is their own: license teams' organizations share the tenant).
       if (!isAdmin && OrganizationId !== callerOrgId) {
         throw new Parse.Error(Parse.Error.OPERATION_FORBIDDEN, 'Unauthorized.');
       }

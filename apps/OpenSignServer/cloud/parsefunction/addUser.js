@@ -113,7 +113,9 @@ export default async function addUser(request) {
           acl.setReadAccess(user.id, true);
           acl.setWriteAccess(user.id, true);
           extUser.setACL(acl);
-          const extUserRes = await extUser.save();
+          // The master key: the caller was checked above (contracts_Users
+          // beforeSave refuses role and organization fields without it).
+          const extUserRes = await extUser.save(null, { useMasterKey: true });
 
           const parseData = JSON.parse(JSON.stringify(extUserRes));
           return parseData;
@@ -135,7 +137,7 @@ export default async function addUser(request) {
           acl.setWriteAccess(userRes.id, true);
 
           extUser.setACL(acl);
-          const res = await extUser.save();
+          const res = await extUser.save(null, { useMasterKey: true });
 
           const parseData = JSON.parse(JSON.stringify(res));
           return parseData;

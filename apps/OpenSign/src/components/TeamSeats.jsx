@@ -33,7 +33,8 @@ const GOOD_BILLING = ["active", "trialing", "past_due", "manual"];
 // id, name, product, product_name, plan, seats_paid, seats_used, pending,
 // billing_status, billing_ok, over, suspend_at, join_code, join_link,
 // require_approval, code_expires_at, created_at. A seat: vlad, state
-// (active | pending), requested_at, claimed_at, license_exp.
+// (active | pending), requested_at, claimed_at, cert_serial, cert_not_after
+// (its current one-hour certificate; license v2).
 const billingOk = (team) =>
   typeof team.billing_ok === "boolean"
     ? team.billing_ok

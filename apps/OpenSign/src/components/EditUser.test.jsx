@@ -93,4 +93,23 @@ describe("EditUser", () => {
       )
     );
   });
+
+  it("offers the teams of the organization the Users page shows", async () => {
+    render(
+      <EditUser
+        user={bob}
+        isSelf={false}
+        organizationId="org-team"
+        showAlert={vi.fn()}
+        onSaved={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+    await waitFor(() =>
+      expect(Parse.Cloud.run).toHaveBeenCalledWith("getteams", {
+        active: true,
+        organizationId: "org-team"
+      })
+    );
+  });
 });

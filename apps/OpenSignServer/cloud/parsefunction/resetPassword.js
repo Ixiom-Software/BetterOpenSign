@@ -36,6 +36,16 @@ export default async function resetPassword(request) {
     targetUserQuery.equalTo('UserId', { __type: 'Pointer', className: '_User', objectId: userId });
     targetUserQuery.equalTo('TenantId', tenantId);
     targetUserQuery.notEqualTo('UserRole', 'contracts_Admin');
+    // An OrgAdmin only in their own organization.
+    if (adminUser.get('UserRole') === 'contracts_OrgAdmin') {
+      const orgId = adminUser.get('OrganizationId')?.id;
+      if (!orgId) throw new Parse.Error(Parse.Error.INVALID_QUERY, 'Unauthorized.');
+      targetUserQuery.equalTo('OrganizationId', {
+        __type: 'Pointer',
+        className: 'contracts_Organizations',
+        objectId: orgId,
+      });
+    }
     const targetUser = await targetUserQuery.first({ useMasterKey: true });
 
     if (!targetUser) {

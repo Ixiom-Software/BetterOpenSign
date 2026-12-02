@@ -1,5 +1,6 @@
 export default async function getTeams(request) {
   const activeTeams = request.params.active;
+  const organizationId = request.params.organizationId;
   if (!request?.user) {
     throw new Parse.Error(Parse.Error.INVALID_SESSION_TOKEN, 'User is not authenticated.');
   }
@@ -13,11 +14,27 @@ export default async function getTeams(request) {
     extUserQuery.notEqualTo('IsDisabled', true);
     const resExt = await extUserQuery.first({ useMasterKey: true });
     const extUser = JSON.parse(JSON.stringify(resExt));
+    // Another organization's teams (organizationId): the tenant Admin only,
+    // for an organization in their tenant (the Users page's organization list).
+    let orgId = extUser?.OrganizationId?.objectId;
+    if (organizationId && organizationId !== orgId) {
+      const org = await new Parse.Query('contracts_Organizations')
+        .get(organizationId, { useMasterKey: true })
+        .catch(() => null);
+      if (
+        extUser?.UserRole !== 'contracts_Admin' ||
+        !extUser.TenantId?.objectId ||
+        org?.get('TenantId')?.id !== extUser.TenantId.objectId
+      ) {
+        throw new Parse.Error(Parse.Error.OPERATION_FORBIDDEN, 'Unauthorized.');
+      }
+      orgId = organizationId;
+    }
     const teamCls = new Parse.Query('contracts_Teams');
     teamCls.equalTo('OrganizationId', {
       __type: 'Pointer',
       className: 'contracts_Organizations',
-      objectId: extUser.OrganizationId.objectId,
+      objectId: orgId,
     });
     if (activeTeams) {
       teamCls.equalTo('IsActive', true);

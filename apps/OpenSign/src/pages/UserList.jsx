@@ -22,6 +22,8 @@ import Paper from "@mui/material/Paper";
 import Button from "@mui/material/Button";
 import Switch from "@mui/material/Switch";
 import Divider from "@mui/material/Divider";
+import TextField from "@mui/material/TextField";
+import MenuItem from "@mui/material/MenuItem";
 import Typography from "@mui/material/Typography";
 import IconButton from "@mui/material/IconButton";
 import Table from "@mui/material/Table";
@@ -53,6 +55,10 @@ const UserList = () => {
   const [deleteUserRes, setDeleteUserRes] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [isActModal, setIsActModal] = useState({});
+  // The tenant Admin can look at any organization in the tenant (each
+  // license team has its own); everyone else sees their own.
+  const [orgs, setOrgs] = useState([]);
+  const [orgId, setOrgId] = useState("");
   const Extand_Class = localStorage.getItem("Extand_Class");
   const extClass = Extand_Class && JSON.parse(Extand_Class);
   const recordperPage = 10;
@@ -115,9 +121,27 @@ const UserList = () => {
   const currentList = userList?.slice(indexOfFirstDoc, indexOfLastDoc);
   useEffect(() => {
     fetchUserList();
+    fetchOrgs();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  async function fetchUserList() {
+  async function fetchOrgs() {
+    if (extClass?.[0]?.UserRole !== "contracts_Admin") return;
+    try {
+      const res = await Parse.Cloud.run("getorganizations");
+      setOrgs(Array.isArray(res) ? res : []);
+    } catch (err) {
+      console.log("Err in getorganizations", err);
+    }
+  }
+  const ownOrgId = extClass?.[0]?.OrganizationId?.objectId;
+  const selectedOrgId = orgId || ownOrgId;
+  const selectedOrg = orgs.find((o) => o.objectId === selectedOrgId);
+  const handleOrgChange = (id) => {
+    setOrgId(id);
+    setCurrentPage(1);
+    fetchUserList(id);
+  };
+  async function fetchUserList(organizationId) {
     try {
       setIsLoader(true);
       const extUser =
@@ -134,7 +158,7 @@ const UserList = () => {
         setIsAdmin(admin);
       }
       const res = await Parse.Cloud.run("getuserlistbyorg", {
-        organizationId: extUser.OrganizationId.objectId
+        organizationId: organizationId || extUser.OrganizationId.objectId
       });
       const _userRes = JSON.parse(JSON.stringify(res));
       setUserList(_userRes);
@@ -391,6 +415,26 @@ const UserList = () => {
                       </IconButton>
                     </Box>
                   </Box>
+                  {orgs.length > 1 && (
+                    <Box sx={{ mx: 1.5, mb: 1 }}>
+                      <TextField
+                        select
+                        size="small"
+                        label={t("users-organization")}
+                        value={selectedOrgId || ""}
+                        onChange={(e) => handleOrgChange(e.target.value)}
+                        sx={{ minWidth: 240 }}
+                      >
+                        {orgs.map((o) => (
+                          <MenuItem key={o.objectId} value={o.objectId}>
+                            {o.name || o.objectId}
+                            {o.licenseTeam ? ` (${t("users-license-team")})` : ""}
+                            {o.isActive ? "" : ` (${t("users-org-inactive")})`}
+                          </MenuItem>
+                        ))}
+                      </TextField>
+                    </Box>
+                  )}
                   <TableContainer sx={{ width: "100%", overflowX: "auto" }}>
                     <Table sx={{ mb: "50px" }}>
                       <TableHead>
@@ -599,6 +643,7 @@ const UserList = () => {
                                     isSelf={
                                       item.objectId === extClass?.[0]?.objectId
                                     }
+                                    organizationId={selectedOrgId}
                                     showAlert={showAlert}
                                     onSaved={handleUserEdited}
                                     onClose={handleCloseModal}
@@ -707,6 +752,14 @@ const UserList = () => {
                     handleClose={() => handleModal("form")}
                   >
                     <AddUser
+                      organization={
+                        selectedOrg && !selectedOrg.own
+                          ? {
+                              objectId: selectedOrg.objectId,
+                              company: selectedOrg.name
+                            }
+                          : null
+                      }
                       showAlert={showAlert}
                       handleUserData={handleUserData}
                       closePopup={() => handleModal("form")}

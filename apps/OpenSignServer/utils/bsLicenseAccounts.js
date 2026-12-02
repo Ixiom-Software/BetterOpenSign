@@ -9,8 +9,9 @@
 //     TeamId -> contracts_Teams, LastSeenAt }
 // The first sign-in with a seat in a new license team creates it. Members get
 // the role contracts_User, or contracts_OrgAdmin if the license service says
-// their VLAD is an admin of the team (so they can use the Team seats card);
-// the tenant admin manages them as any other organization's users.
+// their VLAD is an admin of the team (so they can use the Team seats card),
+// re-checked on each sign-in with a seat (syncTeamAdminRole); the tenant
+// admin manages them as any other organization's users.
 
 import crypto from 'node:crypto';
 import { ATTEMPT_LABEL } from './bsIdentity.js';
@@ -64,19 +65,52 @@ export async function seatGateRefuses(userId, config) {
 }
 
 // Is `vlad` an admin of license team `team`? Asks the license service's
-// product API as that VLAD (its team list is the teams it administers). False
-// without LICENSE_PRODUCT_TOKEN, or if the service can't be asked.
-export async function isLicenseTeamAdmin(vlad, team, config) {
-  if (!config.productToken) return false;
+// product API as that VLAD (its team list is every team it administers, not
+// paged). True or false, or null without LICENSE_PRODUCT_TOKEN or if the
+// service can't be asked.
+export async function licenseTeamAdminStatus(vlad, team, config) {
+  if (!config.productToken) return null;
   try {
     const res = await productApi({ ...config, timeoutMs: 5000 }).teams(vlad);
-    return Array.isArray(res.teams) && res.teams.some(t => t?.id === team);
+    if (!Array.isArray(res.teams)) throw new Error('no teams list');
+    return res.teams.some(t => t?.id === team);
   } catch (e) {
     console.log(
       JSON.stringify({ event: 'bslicense_admin_check_failed', status: e.status, code: e.code })
     );
-    return false;
+    return null;
   }
+}
+
+export const isLicenseTeamAdmin = async (vlad, team, config) =>
+  (await licenseTeamAdminStatus(vlad, team, config)) === true;
+
+// On each sign-in with a seat for the team its organization belongs to: an
+// account's role follows the license service. Made a team admin there ->
+// contracts_OrgAdmin; no longer one -> contracts_User. The tenant Admin is
+// never changed, nor anything if the service can't be asked. Returns the new
+// role, or null if it didn't change.
+export async function syncTeamAdminRole(userId, vlad, team, config) {
+  const ext = await new Parse.Query('contracts_Users')
+    .equalTo('UserId', ptr('_User', userId))
+    .first({ useMasterKey: true });
+  const role = ext?.get('UserRole');
+  if (!ext || role === 'contracts_Admin') return null;
+  const admin = await licenseTeamAdminStatus(vlad, team, config);
+  if (admin === null) return null;
+  const next =
+    admin && role !== 'contracts_OrgAdmin'
+      ? 'contracts_OrgAdmin'
+      : !admin && role === 'contracts_OrgAdmin'
+        ? 'contracts_User'
+        : null;
+  if (!next) return null;
+  ext.set('UserRole', next);
+  await ext.save(null, { useMasterKey: true });
+  console.log(
+    JSON.stringify({ event: 'bslicense_role_changed', userId, team, from: role, to: next })
+  );
+  return next;
 }
 
 // License team ids -> { name, organizationId } for the teams mapped here.

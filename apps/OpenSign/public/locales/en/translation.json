@@ -1817,5 +1817,8 @@
     "remove-title": "Remove from team",
     "remove-confirm": "Remove this member? Their seat is freed for someone else.",
     "removed": "Removed."
-  }
+  },
+  "users-organization": "Organization",
+  "users-license-team": "license team",
+  "users-org-inactive": "inactive"
 }

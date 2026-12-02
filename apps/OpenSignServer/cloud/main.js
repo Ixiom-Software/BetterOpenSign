@@ -48,6 +48,8 @@ import createBatchContact from './parsefunction/createBatchContact.js';
 import generateCertificatebydocId from './parsefunction/generateCertificatebydocId.js';
 import fileUpload from './parsefunction/fileUpload.js';
 import getUserListByOrg from './parsefunction/getUserListByOrg.js';
+import getOrganizations from './parsefunction/getOrganizations.js';
+import contractsUsersBeforeSave from './parsefunction/contractsUsersBeforeSave.js';
 import editContact from './parsefunction/editContact.js';
 import forwardDoc from './parsefunction/ForwardDoc.js';
 import saveAsTemplate from './parsefunction/saveAsTemplate.js';
@@ -100,6 +102,7 @@ Parse.Cloud.afterSave('contracts_Teams', TeamsAftersave);
 Parse.Cloud.beforeSave('contracts_Document', DocumentBeforesave);
 Parse.Cloud.beforeSave('contracts_Template', TemplateBeforeSave);
 Parse.Cloud.beforeSave('bs_Identity', bsIdentityBeforeSave);
+Parse.Cloud.beforeSave('contracts_Users', contractsUsersBeforeSave);
 
 // No password sign-in (/login, `loginuser`). Users sign in with BetterID and
 // recipients through the signing link; both get sessions from /loginAs, which
@@ -157,6 +160,7 @@ Parse.Cloud.define('createbatchcontact', createBatchContact);
 Parse.Cloud.define('generatecertificate', generateCertificatebydocId);
 Parse.Cloud.define('fileupload', fileUpload);
 Parse.Cloud.define('getuserlistbyorg', getUserListByOrg);
+Parse.Cloud.define('getorganizations', getOrganizations);
 Parse.Cloud.define('editcontact', editContact);
 Parse.Cloud.define('forwarddoc', forwardDoc);
 Parse.Cloud.define('saveastemplate', saveAsTemplate);

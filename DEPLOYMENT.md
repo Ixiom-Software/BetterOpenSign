@@ -368,6 +368,12 @@ team's join code and gets a license from the license service (bs-license,
 | `LICENSE_URL` | `https://license.betterid.net` | the license service |
 | `LICENSE_PRODUCT_TOKEN` | none | the service's product token, for the Users page's Team seats card. Unset: no card |
 
+Don't turn on `BS_LICENSE_PROVISIONING` on a backend from before
+2026-12-02: before then an OrgAdmin (every team's admin) could link their
+VLAD to the tenant Admin's account, and any member could make themselves
+Admin through the REST API (BetterIDUpdates.md, "an OrgAdmin stays in their
+organization").
+
 Turn them on in this order, once bs-id's `bs-opensign` client has its
 `license` setting and sends the claims:
 ```bash
@@ -380,14 +386,22 @@ fly secrets set BS_LICENSE_REQUIRED=true --app docsign-bettersign-api
 ```
 **Removing someone from a team doesn't turn off their account here by
 itself.** The gate is what enforces it: with `BS_LICENSE_REQUIRED=true`, a
-removed member's next bs-id sign-in has no valid seat (within a day, when
-their status assertion runs out) and is refused. With it off, the removed
+removed member's next bs-id sign-in has no valid seat and is refused.
+Removing a seat revokes it at the license CA at once, but bs-id doesn't check
+revocation: the member's last certificate (one hour, license v2) still
+counts until it runs out, so it's within the hour. With it off, the removed
 member keeps signing in until an admin turns their BetterID link off on the
 Users page.
 
-With `LICENSE_PRODUCT_TOKEN` set, a new account whose VLAD the license
-service lists as an admin of its team gets `contracts_OrgAdmin` in the team's
-organization, so it can use Team seats.
+With `LICENSE_PRODUCT_TOKEN` set, an account whose VLAD the license service
+lists as an admin of its team gets `contracts_OrgAdmin` in the team's
+organization, so it can use Team seats. It's re-checked on every sign-in with
+a seat for that team: someone made an admin at the license service becomes
+OrgAdmin on their next sign-in, and someone who no longer is goes back to
+`contracts_User` (`bslicense_role_changed` in the logs). Don't make team
+members OrgAdmin by hand on the Users page; it's undone on their next
+sign-in. An OrgAdmin sees and manages only their own organization; the
+tenant Admin picks any organization on the Users page.
 
 Refusals log `bsidlogin_no_seat`, `bsextlogin_no_seat` and `bsapi_token_no_seat`; a provisioning failure (for example, no
 tenant could be chosen) logs `bsidlogin_provision_failed` and the sign-in gets
