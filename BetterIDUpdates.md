@@ -26,6 +26,21 @@ Entries before 2026-11-23 were written when the product was BetterSign; their
 product names now read BetterID. Old addresses and stored values in them are kept
 as they were.
 
+### 2026-12-02: Team seats act only as the VLAD you signed in with
+
+- **Fix (security):** the Team seats functions (`bsLicenseAdmin.js`,
+  `actingVlad`) used the account's only active `bs_Identity` link when the
+  session wasn't a Sign in with BetterID one, or when its VLAD was no longer
+  linked. Any admin can link any VLAD with no active link to their own account
+  (Users page), so an admin could turn their own link off, link a team admin's
+  VLAD (it's on completion certificates) and manage that team's seats as them:
+  the license service takes `X-Acting-Vlad` on trust. Now only the VLAD this
+  session signed in with counts (`bsIdSessionVlad`). Anyone else is told "Sign
+  in with BetterID to manage team seats." BetterSignApps#648.
+- **Tests:** `spec/bsapi-integration/bslicense.spec.js` (the Team seats admin
+  signs in with BetterID; a linked VLAD isn't used, from a plain session or
+  after the admin turns their own link off).
+
 ### 2026-11-27: team seat licenses
 
 Teams buy seats of Better DocSign at the store; members join in the BetterID
@@ -83,7 +98,8 @@ this site it checks their license and puts it in the id_token:
   `join_code` and `join_link`) are for
   Admins and OrgAdmins (`adminScope`) and call the license service's product
   API (`LICENSE_URL`, bearer `LICENSE_PRODUCT_TOKEN`) with `X-Acting-Vlad` set
-  to the VLAD this session signed in with, or the caller's only active link;
+  to the VLAD this session signed in with (never a VLAD that's only linked to
+  the account: see 2026-12-02);
   the service decides which teams that VLAD may see and change. Without
   `LICENSE_PRODUCT_TOKEN` the card isn't shown.
 - **Code:** `utils/bsLicense.js` (the rules and the product API client),
@@ -1206,6 +1222,18 @@ Known issues, found in review on 2026-11-15:
   sign into that tenant. Harmless while docsign has one tenant. Fix: show unassigned
   rows only to `contracts_Admin`, or record which site the attempt came from.
   Pending spec: "doesn't show another tenant's admins the unassigned sign-in attempts".
+- **An admin's link isn't proof that the VLAD agreed (BetterSignApps#648).**
+  `bsidentitysave` links any VLAD that has no active link to an account in the
+  admin's tenant, and the link works at once. Its owner never confirms it. Their
+  next sign-in (bs-id, the extension, the desktop API and the BetterID app's
+  document list) then lands in that account, and with self sign-up or seat
+  provisioning on they never get their own. A link an admin turned off also
+  blocks those. So nothing may treat a link as proof that the account's user
+  holds the VLAD (Team seats did until 2026-12-02). Planned fix: a link an admin
+  makes is pending until the VLAD accepts it at a Sign in with BetterID, which
+  shows the organization and the account; pending links don't sign anyone in
+  and don't block self sign-up. Keep `BS_SELF_SIGNUP` and
+  `BS_LICENSE_PROVISIONING` off until then.
 - **Users can change their own role (upstream, security).** A user's own
   `contracts_Users` row is writable with their session (the ACL `adduser` sets), and
   nothing checks saves to that class. So a user can set their own `UserRole` to

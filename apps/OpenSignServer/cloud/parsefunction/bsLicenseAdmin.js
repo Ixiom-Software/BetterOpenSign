@@ -10,8 +10,10 @@
 //   bslicenseapprove { id, vlad }     -> the service's answer
 //   bslicenserotate  { id }           -> { join_code, join_link }
 //
-// The acting VLAD is the one this session signed in with (bsWebSession), or
-// else the caller's only active BetterID link.
+// The acting VLAD is the one this session signed in with (bsWebSession), and
+// nothing else. The service takes X-Acting-Vlad on trust, so it must be a VLAD
+// this person proved. A link on the Users page isn't proof: any admin can
+// link any VLAD to their own account (BetterSignApps#648).
 
 import { VLAD_HEX_RE } from '../../utils/bsIdentity.js';
 import { bsIdSessionVlad } from '../../utils/bsWebSession.js';
@@ -19,28 +21,16 @@ import { LicenseApiError, isTeamId, licenseConfig, productApi } from '../../util
 import { mappedTeams } from '../../utils/bsLicenseAccounts.js';
 import { adminScope } from './bsIdentityAdmin.js';
 
-const userPtr = id => ({ __type: 'Pointer', className: '_User', objectId: id });
-
 // The VLAD to act as, or a Parse.Error.
 async function actingVlad(request) {
-  const fromSession = await bsIdSessionVlad(request).catch(() => null);
-  if (fromSession) return fromSession;
-  const rows = await new Parse.Query('bs_Identity')
-    .equalTo('UserId', userPtr(request.user.id))
-    .equalTo('Active', true)
-    .descending('LastSeenAt')
-    .addDescending('updatedAt')
-    .limit(10)
-    .find({ useMasterKey: true });
-  if (rows.length !== 1) {
+  const vlad = await bsIdSessionVlad(request).catch(() => null);
+  if (!vlad) {
     throw new Parse.Error(
       Parse.Error.OPERATION_FORBIDDEN,
-      rows.length
-        ? 'Sign in with BetterID to manage team seats.'
-        : 'Your account has no BetterID identity. Team seats are managed with the BetterID identity that administers the team.'
+      'Sign in with BetterID to manage team seats. Team seats are managed with the BetterID identity that administers the team.'
     );
   }
-  return rows[0].get('vlad');
+  return vlad;
 }
 
 function parseError(e) {

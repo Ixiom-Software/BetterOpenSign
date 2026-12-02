@@ -225,6 +225,12 @@ cloud functions `bsidentitylist`, `bsidentitysave` and `bsidentitydelete`
 their tenant plus unassigned rows, and can link only to accounts in their
 tenant.
 
+A link says which account a VLAD signs in to. It doesn't prove that the
+account's user holds the VLAD: the VLAD's owner never confirms a link an admin
+makes (BetterSignApps#648). So don't act as a VLAD because it's linked to the
+caller's account; use the VLAD the caller proved, such as the one their
+session signed in with (`bsIdSessionVlad`, `utils/bsWebSession.js`).
+
 Or with the master key:
 
 ```sh
