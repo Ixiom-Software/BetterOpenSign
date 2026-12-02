@@ -1,4 +1,4 @@
-// Vendored from BetterSignApps server/signInWithBetterIDButton/src/button.js (commit 45efc195).
+// Vendored from BetterSignApps server/signInWithBetterIDButton/src/button.js (commit a503245d).
 // Don't edit here: change it there and run
 //   node server/signInWithBetterIDButton/scripts/vendor.mjs <this folder> button
 // --- end of vendoring note ---
