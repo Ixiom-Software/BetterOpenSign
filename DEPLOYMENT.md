@@ -376,8 +376,9 @@ organization"). Nor before BetterSignApps#648 is fixed: with it on, every
 team's admin is an OrgAdmin, and an OrgAdmin can link a stranger's VLAD to an
 account in their organization, so that person's first sign-in lands there
 instead of getting their own account (BetterIDUpdates.md, Follow-ups, "An
-admin's link isn't proof that the VLAD agreed"). Team seats on a backend from
-before 2026-12-04 could also be used as another team's admin that way.
+admin's link isn't proof that the VLAD agreed"). Once that person signs in
+there, the admin can also act as their VLAD in Team seats and Sign on phone
+(on a backend from before 2026-12-04, without even waiting for that sign-in).
 
 Turn them on in this order, once bs-id's `bs-opensign` client has its
 `license` setting and sends the claims:

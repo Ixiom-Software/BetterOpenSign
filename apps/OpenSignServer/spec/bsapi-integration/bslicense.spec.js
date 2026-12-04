@@ -492,7 +492,7 @@ describe('Team seat licenses', () => {
 
       const unlinked = await mkMember(tenantId, 'contracts_Admin');
       expect((await run('bslicenseteams', {}, unlinked.session)).json.error).toMatch(
-        /Sign in with BetterID to manage team seats/
+        /Sign out, then sign in again with BetterID to manage team seats/
       );
     });
 
@@ -509,7 +509,7 @@ describe('Team seat licenses', () => {
       await link(other, plain.userId);
       const r1 = await run('bslicenseteams', {}, plain.session);
       expect(r1.json.code).toBe(119);
-      expect(r1.json.error).toMatch(/Sign in with BetterID/);
+      expect(r1.json.error).toMatch(/sign in again with BetterID/);
 
       // An admin signed in with their own VLAD turns that link off and links
       // the victim's VLAD to their account instead.
@@ -526,7 +526,7 @@ describe('Team seat licenses', () => {
       expect(taken.json.result.active).toBe(true);
       const r2 = await run('bslicenseteams', {}, mallory.session);
       expect(r2.json.code).toBe(119);
-      expect(r2.json.error).toMatch(/Sign in with BetterID/);
+      expect(r2.json.error).toMatch(/sign in again with BetterID/);
 
       expect(calls.filter(c => [victim.vlad, other.vlad].includes(c.acting))).toEqual([]);
       teamAdmins.delete(victim.vlad);

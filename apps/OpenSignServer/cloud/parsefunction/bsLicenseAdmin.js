@@ -11,9 +11,11 @@
 //   bslicenserotate  { id }           -> { join_code, join_link }
 //
 // The acting VLAD is the one this session signed in with (bsWebSession), and
-// nothing else. The service takes X-Acting-Vlad on trust, so it must be a VLAD
-// this person proved. A link on the Users page isn't proof: any admin can
-// link any VLAD to their own account (BetterSignApps#648).
+// nothing else: the service takes X-Acting-Vlad on trust, and a link on the
+// Users page isn't proof (any admin can link any VLAD to their own account,
+// BetterSignApps#648). This isn't a full close: once a captured VLAD signs in,
+// the capturing admin can read that session's token from their own account's
+// sessions and act as it. Only the #648 fix (pending links) closes that.
 
 import { VLAD_HEX_RE } from '../../utils/bsIdentity.js';
 import { bsIdSessionVlad } from '../../utils/bsWebSession.js';
@@ -27,7 +29,7 @@ async function actingVlad(request) {
   if (!vlad) {
     throw new Parse.Error(
       Parse.Error.OPERATION_FORBIDDEN,
-      'Sign in with BetterID to manage team seats. Team seats are managed with the BetterID identity that administers the team.'
+      'Sign out, then sign in again with BetterID to manage team seats. Team seats are managed with the BetterID identity that administers the team.'
     );
   }
   return vlad;

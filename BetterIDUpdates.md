@@ -26,19 +26,27 @@ Entries before 2026-11-23 were written when the product was BetterSign; their
 product names now read BetterID. Old addresses and stored values in them are kept
 as they were.
 
-### 2026-12-04: Team seats act only as the VLAD you signed in with
+### 2026-12-04: Team seats need a session that signed in with BetterID
 
-- **Fix (security):** the Team seats functions (`bsLicenseAdmin.js`,
+- **Fix (security, partial):** the Team seats functions (`bsLicenseAdmin.js`,
   `actingVlad`) used the account's only active `bs_Identity` link when the
   session wasn't a Sign in with BetterID one, or when its VLAD was no longer
   linked. Any Admin or OrgAdmin can link any VLAD with no active link to their
   own account (Users page), so one could turn their own link off, link another
   team admin's VLAD (VLADs are on completion certificates) and manage that
   team's seats as them: the license service takes `X-Acting-Vlad` on trust.
-  Now only the VLAD this session signed in with counts (`bsIdSessionVlad`).
-  Anyone else is told "Sign in with BetterID to manage team seats."
-  BetterSignApps#648. Today only the operator's own admins can link (self
-  sign-up and seat provisioning are off), so this matters once either is on.
+  Now Team seats needs a session that the VLAD signed in with
+  (`bsIdSessionVlad`); a link alone no longer counts. **Not closed:** a
+  captured VLAD's next sign-in still gives the capturing admin such a session
+  (they can read their account's session tokens), so they can act as it in
+  Team seats and Sign on phone. Only the #648 fix closes that (Follow-ups,
+  "An admin's link isn't proof that the VLAD agreed"; BetterSignApps#648,
+  #834). Today only the operator's own admins can link (self sign-up and seat
+  provisioning are off), so this matters once either is on.
+- **Admins on older sessions sign in again:** a session from before
+  `bs_WebSession` (2026-11-15), or one whose BetterID session couldn't be
+  recorded, now gets "Sign out, then sign in again with BetterID to manage team
+  seats."
 - **Tests:** `spec/bsapi-integration/bslicense.spec.js` (the Team seats admin
   signs in with BetterID; a linked VLAD isn't used, from a plain session or
   after the admin turns their own link off).
@@ -1314,15 +1322,21 @@ admin signing in as the tenant admin, and users changing their own role):
   BetterID app's document list, `bsIdSessionVlad`; and `inpersonassign`'s
   "linked") then treats that VLAD as the account's user: its next sign-in lands
   in the admin's account, and with self sign-up or seat provisioning on it never
-  gets its own. A link the admin then turns off also blocks it. So nothing may
-  treat a link as proof that the account's user holds the VLAD (Team seats did
-  until 2026-12-04). Harmless while only the operator's admins can link; keep
+  gets its own. A link the admin then turns off also blocks it. That sign-in
+  also gives the admin a BetterID session of the captured VLAD (a user can read
+  their account's session tokens), which passes `bsIdSessionVlad`: the admin
+  can act as that VLAD in Team seats and Sign on phone (BetterSignApps#834). So
+  nothing may treat a link as proof that the account's user holds the VLAD
+  (Team seats did until 2026-12-04), and until this is fixed neither is a
+  session on that account. Harmless while only the operator's admins can link; keep
   `BS_SELF_SIGNUP` and `BS_LICENSE_PROVISIONING` off until it's fixed. The only
   other links are made by self sign-up and seat provisioning, in the request in
   which the VLAD proved itself, so they're fine. Recommended fix: a link an
   admin makes, or points at another account, is pending (`Pending: true`;
   today's links stay as they are). `accountForVlad` ignores pending rows, so they
-  don't sign anyone in and don't block self sign-up. When the VLAD signs in
+  don't sign anyone in and don't block self sign-up; and since a pending link
+  never signs the VLAD in to the admin's account, it also closes the
+  session-token path above. When the VLAD signs in
   through bs-id, `bsidlogin` answers a new code with the organization and the
   account's email, and the page asks "Join <organization> as <email>?": Join
   makes the link active; Not me unassigns it and the sign-in goes on as if it
