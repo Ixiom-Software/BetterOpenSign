@@ -22,6 +22,7 @@ import {
 } from './support/lib.js';
 import { bsidLoginParams } from './support/bsid.js';
 import { verifier } from './support/verifier.js';
+import { recordBsIdSession } from '../../utils/bsWebSession.js';
 
 const LICENSE_PORT = 8794;
 const ENV_KEYS = [
@@ -410,6 +411,14 @@ describe('Team seat licenses', () => {
   describe('Team seats functions', () => {
     let admin;
 
+    // Links `id` to `member` and makes member.session a Sign in with BetterID
+    // session of that VLAD (as bsidlogin records it). Returns the link's id.
+    const signedInWith = async (member, id) => {
+      const row = await link(id, member.userId);
+      await recordBsIdSession(member.session['X-Parse-Session-Token'], id.vlad, member.userId);
+      return row.json.objectId;
+    };
+
     beforeAll(async () => {
       const org = await req('POST', `${PARSE}/classes/contracts_Organizations`, {
         headers: MASTER,
@@ -426,7 +435,7 @@ describe('Team seat licenses', () => {
         },
       });
       adminId = identity();
-      await link(adminId, admin.userId);
+      await signedInWith(admin, adminId);
     });
 
     beforeEach(() => {
@@ -476,15 +485,52 @@ describe('Team seat licenses', () => {
       expect(calls.length).toBe(0);
 
       const otherAdmin = await mkMember(tenantId, 'contracts_Admin');
-      await link(identity(), otherAdmin.userId);
+      await signedInWith(otherAdmin, identity());
       const r = await run('bslicenseteams', {}, otherAdmin.session);
       expect(r.json.code).toBe(119);
       expect(r.json.error).toMatch(/isn't an admin of this team/);
 
       const unlinked = await mkMember(tenantId, 'contracts_Admin');
       expect((await run('bslicenseteams', {}, unlinked.session)).json.error).toMatch(
-        /no BetterID identity/
+        /Sign in with BetterID to manage team seats/
       );
+    });
+
+    // BetterSignApps#648: a link on the Users page isn't proof of the VLAD.
+    it('acts only as the VLAD this session signed in with, never a linked one', async () => {
+      // Team admins' VLADs, seen on completion certificates, with no link here.
+      const victim = identity();
+      const other = identity();
+      teamAdmins.set(victim.vlad, ['team_victim']);
+      teamAdmins.set(other.vlad, ['team_other']);
+
+      // A session that isn't a BetterID one, on an account linked to a VLAD.
+      const plain = await mkMember(tenantId, 'contracts_Admin');
+      await link(other, plain.userId);
+      const r1 = await run('bslicenseteams', {}, plain.session);
+      expect(r1.json.code).toBe(119);
+      expect(r1.json.error).toMatch(/Sign in with BetterID/);
+
+      // An admin signed in with their own VLAD turns that link off and links
+      // the victim's VLAD to their account instead.
+      const mallory = await mkMember(tenantId, 'contracts_Admin');
+      const own = await signedInWith(mallory, identity());
+      expect(
+        (await run('bsidentitysave', { id: own, active: false }, mallory.session)).status
+      ).toBe(200);
+      const taken = await run(
+        'bsidentitysave',
+        { vlad: victim.vlad, userId: mallory.userId, active: true },
+        mallory.session
+      );
+      expect(taken.json.result.active).toBe(true);
+      const r2 = await run('bslicenseteams', {}, mallory.session);
+      expect(r2.json.code).toBe(119);
+      expect(r2.json.error).toMatch(/Sign in with BetterID/);
+
+      expect(calls.filter(c => [victim.vlad, other.vlad].includes(c.acting))).toEqual([]);
+      teamAdmins.delete(victim.vlad);
+      teamAdmins.delete(other.vlad);
     });
 
     it('says when the license service is not set up or unreachable', async () => {
