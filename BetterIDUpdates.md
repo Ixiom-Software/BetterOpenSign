@@ -26,6 +26,31 @@ Entries before 2026-11-23 were written when the product was BetterSign; their
 product names now read BetterID. Old addresses and stored values in them are kept
 as they were.
 
+### 2026-12-04: Team seats need a session that signed in with BetterID
+
+- **Fix (security, partial):** the Team seats functions (`bsLicenseAdmin.js`,
+  `actingVlad`) used the account's only active `bs_Identity` link when the
+  session wasn't a Sign in with BetterID one, or when its VLAD was no longer
+  linked. Any Admin or OrgAdmin can link any VLAD with no active link to their
+  own account (Users page), so one could turn their own link off, link another
+  team admin's VLAD (VLADs are on completion certificates) and manage that
+  team's seats as them: the license service takes `X-Acting-Vlad` on trust.
+  Now Team seats needs a session that the VLAD signed in with
+  (`bsIdSessionVlad`); a link alone no longer counts. **Not closed:** a
+  captured VLAD's next sign-in still gives the capturing admin such a session
+  (they can read their account's session tokens), so they can act as it in
+  Team seats and Sign on phone. Only the #648 fix closes that (Follow-ups,
+  "An admin's link isn't proof that the VLAD agreed"; BetterSignApps#648,
+  #834). Today only the operator's own admins can link (self sign-up and seat
+  provisioning are off), so this matters once either is on.
+- **Admins on older sessions sign in again:** a session from before
+  `bs_WebSession` (2026-11-15), or one whose BetterID session couldn't be
+  recorded, now gets "Sign out, then sign in again with BetterID to manage team
+  seats."
+- **Tests:** `spec/bsapi-integration/bslicense.spec.js` (the Team seats admin
+  signs in with BetterID; a linked VLAD isn't used, from a plain session or
+  after the admin turns their own link off).
+
 ### 2026-12-02: sign-in statements may say `nearby` (protocol v1.11)
 
 - **Button re-vendored** from BetterSignApps `server/signInWithBetterIDButton`
@@ -165,7 +190,8 @@ this site it checks their license and puts it in the id_token:
   `join_code` and `join_link`) are for
   Admins and OrgAdmins (`adminScope`) and call the license service's product
   API (`LICENSE_URL`, bearer `LICENSE_PRODUCT_TOKEN`) with `X-Acting-Vlad` set
-  to the VLAD this session signed in with, or the caller's only active link;
+  to the VLAD this session signed in with (never a VLAD that's only linked to
+  the account: see 2026-12-04);
   the service decides which teams that VLAD may see and change. Without
   `LICENSE_PRODUCT_TOKEN` the card isn't shown.
 - **Code:** `utils/bsLicense.js` (the rules and the product API client),
@@ -1288,6 +1314,40 @@ admin signing in as the tenant admin, and users changing their own role):
   sign into that tenant. Harmless while docsign has one tenant. Fix: show unassigned
   rows only to `contracts_Admin`, or record which site the attempt came from.
   Pending spec: "doesn't show another tenant's admins the unassigned sign-in attempts".
+- **An admin's link isn't proof that the VLAD agreed (BetterSignApps#648).**
+  `bsidentitysave` (Users page) links any VLAD that has no active link to an
+  account the Admin or OrgAdmin can see, and the link works at once; its owner
+  never confirms it. VLADs are on completion certificates. Everything that reads
+  links (`accountForVlad`: `bsidlogin`, `bsextlogin`, the desktop API and the
+  BetterID app's document list, `bsIdSessionVlad`; and `inpersonassign`'s
+  "linked") then treats that VLAD as the account's user: its next sign-in lands
+  in the admin's account, and with self sign-up or seat provisioning on it never
+  gets its own. A link the admin then turns off also blocks it. That sign-in
+  also gives the admin a BetterID session of the captured VLAD (a user can read
+  their account's session tokens), which passes `bsIdSessionVlad`: the admin
+  can act as that VLAD in Team seats and Sign on phone (BetterSignApps#834). So
+  nothing may treat a link as proof that the account's user holds the VLAD
+  (Team seats did until 2026-12-04), and until this is fixed neither is a
+  session on that account. Harmless while only the operator's admins can link; keep
+  `BS_SELF_SIGNUP` and `BS_LICENSE_PROVISIONING` off until it's fixed. The only
+  other links are made by self sign-up and seat provisioning, in the request in
+  which the VLAD proved itself, so they're fine. Recommended fix: a link an
+  admin makes, or points at another account, is pending (`Pending: true`;
+  today's links stay as they are). `accountForVlad` ignores pending rows, so they
+  don't sign anyone in and don't block self sign-up; and since a pending link
+  never signs the VLAD in to the admin's account, it also closes the
+  session-token path above. When the VLAD signs in
+  through bs-id, `bsidlogin` answers a new code with the organization and the
+  account's email, and the page asks "Join <organization> as <email>?": Join
+  makes the link active; Not me unassigns it and the sign-in goes on as if it
+  weren't there. The extension's 4201 falls through to bs-id, where it's asked;
+  the desktop API refuses a pending link ("sign in on the website once").
+  Rejected: matching the account's email to the VLAD's verified email (an admin
+  can make an account with anyone's email, and the extension and desktop API
+  carry none); stopping self-signed-up admins and OrgAdmins from linking (closes
+  it for strangers, but removes "add a colleague's VLAD" and still lets a
+  hand-made tenant's admin capture a VLAD). Good as a stopgap if self sign-up
+  must go on first.
 - **Sign-in is refused for a moment after deploying the `Active` flag.** Migrations
   run in the background after the server starts taking requests (`index.js`). Until
   `20261115150000-bs_identity_active_flag` has run, existing `bs_Identity` rows have
